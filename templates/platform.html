@@ -1,0 +1,39 @@
+{% extends "layout.html" %}
+{% block title %}Platform{% endblock %}
+{% block main %}
+<div class="list-card">
+  <div class="list-header">
+    <h3 class="mb-0">Organizations</h3>
+    <span class="badge rounded-pill count-badge">{{ orgs|length }}</span>
+  </div>
+  <p class="text-start">Approving organization requests arrives in the next update. Until then, add an organization's administrator with <code>flask --app app create-admin --org &lt;slug&gt;</code>.</p>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th scope="col">Name</th>
+          <th scope="col">Slug</th>
+          <th scope="col">Status</th>
+          <th scope="col">Time zone</th>
+          <th scope="col" class="text-center">Admins</th>
+          <th scope="col" class="text-center">Members</th>
+          <th scope="col" class="text-center">People</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for org in orgs %}
+        <tr>
+          <td>{{ org.name }}</td>
+          <td><code>{{ org.slug }}</code></td>
+          <td>{{ org.status | capitalize }}</td>
+          <td>{{ org.timezone }}</td>
+          <td class="text-center">{{ org.admins }}</td>
+          <td class="text-center">{{ org.members }}</td>
+          <td class="text-center">{{ org.people }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

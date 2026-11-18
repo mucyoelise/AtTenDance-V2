@@ -26,6 +26,17 @@ PASSWORD = os.environ["ADMIN_PASSWORD"]
 
 
 @pytest.fixture(autouse=True)
+def fast_password_hashing(request, monkeypatch):
+    """scrypt is slow on purpose; tests use a cheap hash unless marked real_hashing."""
+    if "real_hashing" in request.keywords:
+        return
+    import accounts
+    from werkzeug.security import generate_password_hash
+    monkeypatch.setattr(accounts, "generate_password_hash",
+                        lambda password: generate_password_hash(password, "pbkdf2:sha256:1000"))
+
+
+@pytest.fixture(autouse=True)
 def fresh_state(tmp_path, monkeypatch):
     """Give every test its own empty database and clean in-memory state."""
     monkeypatch.setenv("ATTENDANCE_DB", str(tmp_path / "attendance.db"))
@@ -55,10 +66,37 @@ def csrf_from(client, path="/login"):
     return match.group(1)
 
 
+ACCOUNT_PASSWORD = "a long test password"
+
+
+def make_user(email, name="Test User", role=None, org_id=database.DEFAULT_ORG_ID, owner=False,
+              password=ACCOUNT_PASSWORD):
+    """Create an account; with role, also a membership. Returns the user id."""
+    import accounts
+    user_id = accounts.create_user(email, name, password, owner=owner)
+    if role:
+        accounts.add_membership(user_id, org_id, role)
+    return user_id
+
+
+def sign_in(client, email, password=ACCOUNT_PASSWORD, **kwargs):
+    return client.post("/login", data={"email": email, "password": password, "csrf_token": csrf_from(client)},
+                       **kwargs)
+
+
 @pytest.fixture
 def admin(client):
-    token = csrf_from(client)
-    response = client.post("/login", data={"password": PASSWORD, "csrf_token": token})
+    """Signed in as an administrator account of the Default organization."""
+    make_user("admin@example.org", "Ada Admin", role="admin")
+    response = sign_in(client, "admin@example.org")
+    assert response.status_code == 302 and response.headers["Location"].endswith("/admin")
+    return client
+
+
+@pytest.fixture
+def legacy_admin(client):
+    """Signed in with ADMIN_PASSWORD in setup mode (no platform owner yet)."""
+    response = client.post("/login", data={"password": PASSWORD, "csrf_token": csrf_from(client)})
     assert response.status_code == 302
     return client
 

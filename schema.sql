@@ -1,4 +1,4 @@
--- AtTenDance schema, version 5 (tracked in PRAGMA user_version).
+-- AtTenDance schema, version 6 (tracked in PRAGMA user_version).
 -- Apply with `flask --app app init-db`. The app also applies it on startup.
 
 -- Each organization keeps its own people, schedule and attendance. Until
@@ -17,6 +17,35 @@ CREATE TABLE IF NOT EXISTS organizations (
     created_at TEXT NOT NULL,
     approved_at TEXT
 );
+
+-- Sign-in accounts. A platform owner approves organizations; everyone else
+-- reaches an organization through exactly one membership.
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    -- Stored lowercased; compared without regard to case.
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL,
+    -- Werkzeug scrypt hash; never the password itself.
+    password_hash TEXT NOT NULL,
+    is_platform_owner INTEGER NOT NULL DEFAULT 0 CHECK (is_platform_owner IN (0, 1)),
+    -- Incremented when the password changes, which signs out every other
+    -- session of this user.
+    session_epoch INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
+-- A user's role in their organization. user_id is the key: one organization
+-- per user. The role is only ever set by the server (the platform owner
+-- assigns admins; invite codes will only create members).
+CREATE TABLE IF NOT EXISTS memberships (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    org_id INTEGER NOT NULL REFERENCES organizations(id),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS memberships_org ON memberships(org_id, role);
 
 CREATE TABLE IF NOT EXISTS people (
     id INTEGER PRIMARY KEY,
@@ -77,8 +106,9 @@ CREATE TABLE IF NOT EXISTS consents (
 
 CREATE INDEX IF NOT EXISTS consents_person ON consents(person_id);
 
--- Administrative and security events. person_id and org_id are deliberately
--- not foreign keys so the record of a removal outlives what was removed.
+-- Administrative and security events. person_id, org_id and user_id are
+-- deliberately not foreign keys so the record of a removal outlives what was
+-- removed.
 -- org_id is NULL for platform-wide events (e.g. encrypting all face data).
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,11 +119,14 @@ CREATE TABLE IF NOT EXISTS audit_log (
     -- JSON object, never biometric data.
     details TEXT,
     ip TEXT,
-    org_id INTEGER
+    org_id INTEGER,
+    -- The signed-in user who caused the event, if any.
+    user_id INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log(at);
 CREATE INDEX IF NOT EXISTS audit_log_org ON audit_log(org_id, id);
+CREATE INDEX IF NOT EXISTS audit_log_user ON audit_log(user_id);
 
 -- Weekly schedule per organization: the expected start time for each
 -- weekday that has a session. Check-ins later than start_time +

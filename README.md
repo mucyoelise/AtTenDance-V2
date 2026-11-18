@@ -81,7 +81,30 @@ source .venv/bin/activate
 python -m flask --app app run
 ```
 
-`.flaskenv` makes `flask run` use port 5001, so V1 can keep port 5000. You do not need to export the password or session secret each time. Open <http://127.0.0.1:5001/>. The public landing page lets registered people open the attendance camera without logging in. Use **Administrator login**, or open <http://127.0.0.1:5001/login>, and enter the password saved in `.env`; no username is required. If `ADMIN_PASSWORD` is not set, admin login explains the missing setup. Stop the server with `Ctrl+C`.
+`.flaskenv` makes `flask run` use port 5001, so V1 can keep port 5000. You do not need to export the password or session secret each time. Open <http://127.0.0.1:5001/>. The public landing page lets registered people open the attendance camera without logging in. Use **Log in**, or open <http://127.0.0.1:5001/login>. Stop the server with `Ctrl+C`.
+
+### Accounts
+
+People sign in with an email and password. There are three roles:
+
+- the **platform owner** manages the platform and its organizations. This account is created only from the command line, never through a web page.
+- an organization's **administrators** manage its people, schedule, attendance and privacy settings.
+- **members** belong to an organization. For now they have only an account page; member check-in arrives in a later update.
+
+Create the accounts from the project folder (each command asks for the password without showing it):
+
+```bash
+python -m flask --app app create-owner                  # the platform owner
+python -m flask --app app create-admin                  # an administrator of the Default organization
+python -m flask --app app create-admin --org <slug>     # ... of another organization
+python -m flask --app app reset-password                # set a new password; signs out that account everywhere
+```
+
+In Docker, run the same commands with `docker compose exec app python -m flask --app app ...`.
+
+**Setup mode.** Until a platform owner account exists, signing in with an empty email and the `ADMIN_PASSWORD` from `.env` still works as the Default organization's administrator, as in earlier versions. Creating the owner ends setup mode: `ADMIN_PASSWORD` stops working and sessions that used it are signed out. Create an administrator account with `create-admin` first, so you can still manage the Default organization.
+
+Passwords must be at least 12 characters and are stored as scrypt hashes. Changing a password on the **Account** page signs out that account's other sessions.
 
 If the camera cannot be opened, the page says why: access blocked (allow the camera for the site in the browser settings), no camera found, the camera in use by another app, or a page that is not on HTTPS. With `CAMERA_SOURCE=server`, check that the webcam is connected to the computer running Flask. You can still explore the interface without a working camera.
 
@@ -138,7 +161,7 @@ The tests use a temporary database and do not need a camera.
 
 ## Features
 
-- Public visitors can mark attendance for already registered people. Administrator login protects attendance history, contact details, registration, editing, deletion, and CSV export.
+- Public visitors can mark attendance for already registered people. Only an organization's administrators can open its attendance history, contact details, registration, editing, deletion and CSV export, and only for their own organization. Roles are checked against the database on every request, so a removed account or role stops working immediately.
 - **Schedule.** On the Schedule page, set a start time and grace period for each weekday with a session, and add exceptions for holidays or one-off start times. Check-ins later than the start time plus the grace period are late; registered people without a check-in on a session day are absent from the day they were registered. Until a schedule is set, days on which anyone checked in count as session days and nobody is marked late.
 - **Dashboard.** Attendance rate, late arrivals, average lateness and people at risk (attendance below 75%, or 3 or more absences in a row) for the last 7, 30 or 90 days or a custom range; a daily attendance-rate chart and an arrival-time chart, each with a table view; and a per-person summary, exportable as CSV.
 - Attendance can be filtered by day. The attendance list shows each attendee's last name, first name, phone number, check-in time and status (on time, or late by how many minutes), followed by everyone absent that day.
@@ -152,6 +175,6 @@ The tests use a temporary database and do not need a camera.
 - Registration records which version of the consent text the person agreed to and when. Known People shows the consent date and the number of stored face samples.
 - The **Privacy** page shows the encryption, liveness and retention settings, and an audit log of logins, changes to people, exports, failed liveness checks and retention clean-ups.
 - A unique database constraint prevents multiple attendance records for one person on one day.
-- Forms are protected against cross-site request forgery, and admin login is locked for 15 minutes after 5 failed attempts from the same address.
+- Forms are protected against cross-site request forgery. Sign-in is locked for 15 minutes after 5 failed attempts from the same address, or for the same email from any address. Signing in starts a new session id.
 
 Face encodings are sensitive biometric data. Register people only with their informed consent, restrict access to the machine and database file, and remove a person's profile when they withdraw consent. Face encodings can be encrypted (see above); names, phone numbers and attendance are not, so still restrict access to the database file. This local app does not provide a multi-user camera service. Liveness checks stop photos and replayed videos, not every attack: a determined attacker with a realistic mask or a live video feed responding to the prompts could still pass, so keep the kiosk supervised where attendance matters.

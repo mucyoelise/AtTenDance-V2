@@ -82,7 +82,7 @@
             <tr>
               <td class="text-nowrap">{{ entry.at.replace("T", " ") }}</td>
               <td>{{ entry.label }}</td>
-              <td>{{ entry.actor }}</td>
+              <td>{{ entry.actor }}{% if entry.user_email %}<br><small>{{ entry.user_email }}</small>{% endif %}</td>
               <td>{{ entry.person_id or "—" }}</td>
               <td>{% for key, value in entry.details.items() %}<span class="audit-detail">{{ key.replace("_", " ") }}: {{ value|join(", ") if value is iterable and value is not string and value is not mapping else value }}</span>{% endfor %}</td>
               <td>{{ entry.ip or "—" }}</td>
