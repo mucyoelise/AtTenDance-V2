@@ -631,3 +631,6 @@ main .btn.btn-outline--danger { color: var(--clr-red); border-color: var(--clr-r
 
 .invite-code code { font-size: 1.6rem; letter-spacing: .12em; padding: .3rem .6rem; }
 .invite-input { font-family: var(--bs-font-monospace, monospace); letter-spacing: .1em; text-transform: uppercase; }
+.session-list { list-style: none; padding-left: 0; margin-bottom: 0; }
+.session-list li { padding: .35rem 0; border-bottom: 1px solid rgba(0, 0, 0, .06); }
+.session-list li:last-child { border-bottom: 0; }

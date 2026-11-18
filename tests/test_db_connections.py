@@ -20,7 +20,7 @@ from app.models.db import transaction
 from app.recognition import kiosk as kiosk_mod
 from app.recognition import pipeline as pipeline_mod
 from app.services import attendance as attendance_service
-from conftest import add_person, fake_encoding, flask_app, make_user, sign_in
+from conftest import add_member_person, add_person, fake_encoding, flask_app, make_user, sign_in
 from test_deployment import camera_token, post_frame
 
 
@@ -41,8 +41,11 @@ def test_repeated_requests_release_every_connection(client, db):
     make_user("admin@example.org", role="admin")
     admin = flask_app.test_client()
     sign_in(admin, "admin@example.org")
-    pages = [(client, "/"), (client, "/attendance"), (client, "/attendance/status"), (client, "/login"),
-             (client, "/healthz"), (admin, "/admin"), (admin, "/known"), (admin, "/dashboard"), (admin, "/privacy")]
+    member = flask_app.test_client()
+    add_member_person(member, db, "Ana", "Uwase", None, fake_encoding(1))
+    pages = [(client, "/"), (client, "/login"), (client, "/healthz"), (member, "/attendance"),
+             (member, "/attendance/status"), (member, "/account"), (admin, "/admin"), (admin, "/known"),
+             (admin, "/dashboard"), (admin, "/privacy")]
     for _ in range(40):
         for who, path in pages:
             assert who.get(path).status_code == 200, path
@@ -51,7 +54,7 @@ def test_repeated_requests_release_every_connection(client, db):
 
 def test_camera_frames_that_record_check_ins_release_connections(client, db, monkeypatch):
     monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
-    add_person(db, "Ana", "Uwase", None, fake_encoding(1))
+    add_member_person(client, db, "Ana", "Uwase", None, fake_encoding(1))
     monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, [(20, 120, 120, 20)]))
     monkeypatch.setattr(pipeline_mod, "encode_faces", lambda rgb, locs, jitters=1: [fake_encoding(1)])
     token = camera_token(client)
@@ -192,6 +195,8 @@ def test_concurrent_transactions_queue_and_both_commit(db):
 
 
 def test_homepage_answers_while_another_thread_holds_a_transaction(client, db):
+    member = flask_app.test_client()
+    add_member_person(member, db, "Ana", "Uwase", None, fake_encoding(1))
     holding = threading.Event()
     release = threading.Event()
 
@@ -206,7 +211,7 @@ def test_homepage_answers_while_another_thread_holds_a_transaction(client, db):
     started = time.monotonic()
     for _ in range(30):
         assert client.get("/").status_code == 200
-        assert client.get("/attendance/status").status_code == 200
+        assert member.get("/attendance/status").status_code == 200
     assert time.monotonic() - started < 10, "reads are not blocked by another thread's transaction"
     release.set()
     worker.join(timeout=20)

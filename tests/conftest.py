@@ -129,3 +129,16 @@ def add_org(db, name, slug, timezone="UTC", status="active"):
 
 def default_gallery():
     return faces_service.galleries.for_org(db_module.DEFAULT_ORG_ID)
+
+
+def add_member_person(client, db, first, last, contact, *encodings, org_id=db_module.DEFAULT_ORG_ID, email=None):
+    """A member account with its own registered face, signed in on client. Returns the person id.
+
+    Check-in needs a signed-in member whose face matches their own record (phase 5g).
+    """
+    email = email or f"{first.lower()}.{last.lower()}@example.org"
+    user_id = make_user(email, f"{first} {last}", role="member", org_id=org_id)
+    person_id = add_person(db, first, last, contact, *encodings, org_id=org_id)
+    db.execute("UPDATE people SET user_id = ? WHERE id = ?", user_id, person_id)
+    assert sign_in(client, email).status_code == 302
+    return person_id

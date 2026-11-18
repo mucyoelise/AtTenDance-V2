@@ -4,7 +4,7 @@ import logging
 import numpy as np
 
 from app.models import people as people_model
-from app.recognition.gallery import FaceGallery, GalleryRegistry, display_name
+from app.recognition.gallery import FaceGallery, GalleryRegistry, Match, display_name
 from app.security.face_encryption import (ENCODING_LENGTH, EncryptionKeyError, decode_face, encode_face,
                                           is_encrypted)
 
@@ -35,6 +35,29 @@ def load_gallery(org_id):
 # Registered encodings, one cached gallery per organization, reloaded after
 # that organization's people change.
 galleries = GalleryRegistry(lambda org_id: FaceGallery(org_id, loader=lambda: load_gallery(org_id)))
+
+
+class OwnFaceGallery:
+    """Accepts only one person's face: a member checking themselves in.
+
+    The face is compared with the whole organization, and the result counts only
+    if the closest match is the member's own registered face. A face closer to
+    anyone else (or to nobody) is "unknown", and whose face it was is never said.
+    """
+
+    def __init__(self, gallery, person_id):
+        self._gallery = gallery
+        self.person_id = person_id
+
+    def match(self, encoding):
+        result = self._gallery.match(encoding)
+        if result.person_id == self.person_id and result.status in ("known", "uncertain"):
+            return result
+        return Match("unknown", distance=result.distance)
+
+
+def own_face_gallery(org_id, person_id):
+    return OwnFaceGallery(galleries.for_org(org_id), person_id)
 
 
 def rewrite_all(encrypt):

@@ -92,7 +92,7 @@ Each browser gets a random token in its session. `SessionRegistry` maps it to a 
 
 ## Routes and access
 
-`/` is the public landing page. Registered people can use `/attendance` and its camera stream without signing in; unknown faces are not recorded, and the page directs unregistered people to contact the administrator. Visitors who are not signed in check in against the Default organization; a signed-in user's check-in page uses their own organization. `/admin` and the people, attendance-history, schedule, privacy, edit, delete, registration and export routes are wrapped in `@org_admin_required`. `/platform` is wrapped in `@platform_owner_required` and `/account` in `@account_required`. Not being signed in redirects to `/login`; being signed in without the role gives 403. The session signing key comes from `FLASK_SECRET_KEY`. Registration requires an explicit consent checkbox, and removal deletes the person's attendance history along with their profile.
+`/` is the public landing page. Checking in (`/attendance`, its status, camera frames, Done and the server-camera stream) needs a signed-in, approved member (`@member_required`; see Member check-in). `/admin` and the people, attendance-history, schedule, privacy, edit, delete, registration and export routes are wrapped in `@org_admin_required`. `/platform` is wrapped in `@platform_owner_required` and `/account` in `@account_required`. Not being signed in redirects to `/login`; being signed in without the role gives 403. The session signing key comes from `FLASK_SECRET_KEY`. Registration requires an explicit consent checkbox, and removal deletes the person's attendance history along with their profile.
 
 ## Accounts and roles (schema v6)
 
@@ -116,6 +116,15 @@ Each browser gets a random token in its session. `SessionRegistry` maps it to a 
 ## Access matrix
 
 `tests/test_org_admin.py` declares, for every endpoint, who may use it: `public`, `account` (any signed-in account), `member` (an approved member or admin), `admin` or `owner`. One test fails if an endpoint is missing from the table, so every new route needs a conscious access decision. Another opens every protected route as a visitor, member, admin and owner and checks that exactly the allowed roles get through. A sweep then signs in as the admin of a second organization and opens every admin page and action with the first organization's ids, checking that nothing from it is shown or changed.
+
+## Member check-in
+
+Members sign in to check in; there is no anonymous kiosk any more.
+
+- **Who:** `@member_required` (an approved membership in an active organization; organization admins qualify too) and a registered face of their own (`people.user_id`). Without one, the page links to face registration and frames answer 403 `no_face`.
+- **Only your own face:** frames are matched with `faces.own_face_gallery(org_id, person_id)`. It compares the face with the whole organization's gallery and accepts it only when the best match (with the usual tolerance and ambiguity margin) is the member's own person. A face closer to anyone else, or to nobody, is `unknown`, without saying whose it was. This is stricter than comparing with the member's samples alone: a registered colleague's face is never accepted, even if it is fairly close to the member's.
+- **Only inside the window:** `attendance.check_in_window(org_id)` gives `open`, `upcoming`, `closed` or `none` (no session today) from the organization's schedule, in its time zone. An organization with no schedule at all is always open, as before schedules existed. The page shows the camera only while the window is open, frames are refused with 403 `closed` otherwise (the camera script then checks every 5 s), and `record_attendance()` checks the window again when it records. If the window closes during the seconds of a check-in, `KioskState` gets `CheckInRefused`, records nothing, shows `refused` with the reason and starts over. A person already checked in today is still told so after the window closes.
+- **Sessions:** the page lists today's and the coming week's sessions with their check-in windows. Done (phase 5a) now returns to the check-in page, which shows the time of today's check-in.
 
 ## Members (schema v8)
 

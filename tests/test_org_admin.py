@@ -170,11 +170,12 @@ def test_failed_sign_in_for_an_organizations_account_goes_to_its_log(client, db)
 # makes its access rule a conscious decision.
 ACCESS = {
     "static": "public", "public.index": "public", "public.healthz": "public", "auth.login": "public",
-    "auth.logout": "public", "kiosk.attendance_page": "public", "kiosk.attendance_status": "public",
-    "kiosk.attendance_frame": "public", "kiosk.attendance_done": "public", "kiosk.video_feed": "public",
+    "auth.logout": "public", "kiosk.video_feed": "public",
     "organizations.request_organization": "public", "members.join": "public",
     "auth.account": "account",
     "members.own_face": "member", "members.own_face_status": "member", "kiosk.self_enroll_frame": "member",
+    "kiosk.attendance_page": "member", "kiosk.attendance_status": "member", "kiosk.attendance_frame": "member",
+    "kiosk.attendance_done": "member",
     "reports.admin_home": "admin", "reports.export_attendance": "admin", "reports.dashboard": "admin",
     "reports.export_dashboard": "admin", "people.known": "admin", "people.person_detail": "admin",
     "people.edit_person": "admin", "people.remove": "admin", "people.register": "admin",
@@ -223,8 +224,11 @@ def test_access_matrix_is_enforced(clients):
             token = csrf_from(client, "/login")
             response = client.open(url, method=method, data={"csrf_token": token}, headers={"X-CSRF-Token": token})
             allowed = who in ALLOWED[level]
-            refused = response.status_code in (401, 403) or (
-                response.status_code == 302 and "/login" in response.headers.get("Location", ""))
+            # A member got past access control when check-in only stops them for their own
+            # situation (no face registered yet, window not open).
+            past_access = response.is_json and (response.get_json() or {}).get("error") in {"no_face", "closed"}
+            refused = not past_access and (response.status_code in (401, 403) or (
+                response.status_code == 302 and "/login" in response.headers.get("Location", "")))
             assert refused != allowed, f"{who} {method} {url} ({level}) -> {response.status_code}"
 
 

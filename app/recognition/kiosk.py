@@ -66,6 +66,19 @@ def box_overlap(a, b):
     return intersection / union if union else 0.0
 
 
+class CheckInRefused(Exception):
+    """Raised by the record function when a check-in is not allowed now
+    (for example, the check-in window closed). The message is shown to the person."""
+
+
+@dataclass(frozen=True)
+class Refusal:
+    person_id: int
+    name: str
+    message: str
+    at: float          # monotonic time
+
+
 class KioskState:
     """Per-browser attendance state: frame agreement, liveness and the latest check-in.
 
@@ -90,6 +103,7 @@ class KioskState:
         self._faces = []
         self._faces_at = 0.0
         self.confirmation = None
+        self.refusal = None
 
     @property
     def liveness_enabled(self):
@@ -98,7 +112,8 @@ class KioskState:
     def observe(self, faces, now=None):
         """Update state from one analysed frame of FaceObservations. Returns a label
         state per face: "confirmed", "checking", "liveness", "multiple",
-        "uncertain" or "unknown"."""
+        "uncertain", "unknown" or "refused" (recognised, but the record
+        function refused the check-in)."""
         now = time.monotonic() if now is None else now
         to_record, failed = [], []
         with self._lock:
@@ -116,11 +131,26 @@ class KioskState:
         for person_id in failed:
             if self._on_liveness_failed:
                 self._on_liveness_failed(person_id)
+        refused = False
         for person_id, name in to_record:
-            stored_time, already = self._record(person_id)
+            try:
+                stored_time, already = self._record(person_id)
+            except CheckInRefused as error:
+                refused = True
+                with self._lock:
+                    self.refusal = Refusal(person_id, name, str(error), now)
+                    # Start over: nothing was recorded, so the face is not "checked in".
+                    self._subject = None
+                    self._streaks.clear()
+                continue
             with self._lock:
                 self._sequence += 1
                 self.confirmation = Confirmation(self._sequence, person_id, name, stored_time, already, now)
+                self.refusal = None
+        if refused:
+            states = ["refused" if state == "confirmed" else state for state in states]
+            with self._lock:
+                self._faces = states
         return states
 
     def _observe_many(self, faces, to_record):
@@ -194,6 +224,9 @@ class KioskState:
             faces = self._faces if now - self._faces_at <= FACES_STALE_SECONDS else []
             confirmed = {"state": "confirmed", "id": c.id, "name": c.name, "time": c.time,
                          "already": c.already} if c else None
+            r = self.refusal
+            if r and now - r.at <= CONFIRMATION_SHOW_SECONDS:
+                return {"state": "refused", "name": r.name, "message": r.message}
             if c and now - c.at <= CONFIRMATION_SHOW_SECONDS:
                 return confirmed
             if not faces:

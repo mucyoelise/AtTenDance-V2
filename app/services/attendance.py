@@ -1,8 +1,11 @@
 """Recording check-ins, the per-browser kiosk state, and the Done button rule."""
+from datetime import timedelta
+
 from app import config
 from app.models import attendance as attendance_model
-from app.recognition.kiosk import KioskState, SessionRegistry
+from app.recognition.kiosk import CheckInRefused, KioskState, SessionRegistry
 from app.recognition.liveness import challenge_factory
+from app.services import analytics
 from app.services.organizations import org_now, org_of_person, org_today
 from app.services.privacy import audit
 
@@ -11,11 +14,50 @@ LIVENESS_CHALLENGES = challenge_factory(config.LIVENESS_MODE)
 DONE_CONFIRMATION_SECONDS = 120
 
 
+def _clock(value):
+    return value.strftime("%H:%M") if value else ""
+
+
+def check_in_window(org_id, now=None):
+    """Whether members of the organization can check in now, by its schedule.
+
+    Returns {"state", "session", "message"} where state is
+    - "open": check-in is possible now;
+    - "upcoming": today's check-in has not opened yet;
+    - "closed": today's deadline has passed;
+    - "none": the schedule has no session today.
+    Without any schedule, check-in is open every day (as before schedules).
+    """
+    now = now or org_now(org_id)
+    schedule = analytics.load_schedule(org_id)
+    if not schedule.configured:
+        return {"state": "open", "session": None, "message": "Your organization has no schedule, so check-in is open."}
+    session = analytics.session_days(schedule, now.date(), now.date()).get(now.date())
+    if session is None:
+        return {"state": "none", "session": None, "message": "There is no attendance session today."}
+    state = session.window_state(now.time())
+    messages = {"upcoming": f"Check-in opens at {_clock(session.opens)}.",
+                "closed": f"Check-in closed at {_clock(session.closes)}.",
+                "open": "Check-in is open."}
+    return {"state": state, "session": session, "message": messages[state]}
+
+
+def upcoming_sessions(org_id, days=7):
+    """Sessions from today for the next few days, for the member's check-in page."""
+    today = org_today(org_id)
+    schedule = analytics.load_schedule(org_id)
+    if not schedule.configured:
+        return []
+    return list(analytics.session_days(schedule, today, today + timedelta(days=days - 1)).values())
+
+
 def record_attendance(person_id):
     """Store today's check-in once. Returns (stored HH:MM:SS, already_checked_in).
 
     "Today" and the time are in the person's organization's time zone, and
-    the row is filed under that organization.
+    the row is filed under that organization. A new check-in outside the
+    organization's check-in window raises CheckInRefused (checked here, at the
+    moment of recording, not only when the camera page opens).
     """
     org_id = org_of_person(person_id)
     if org_id is None:
@@ -25,8 +67,16 @@ def record_attendance(person_id):
     existing = attendance_model.time_on(person_id, today)
     if existing:
         return existing, True
+    window = check_in_window(org_id, now)
+    if window["state"] != "open":
+        raise CheckInRefused(window["message"])
     attendance_model.insert_once(org_id, person_id, today, now.strftime("%H:%M:%S"))
     return attendance_model.time_on(person_id, today), False
+
+
+def time_checked_in(person_id, day):
+    """The stored HH:MM:SS check-in of a person on a date, or None."""
+    return attendance_model.time_on(person_id, day.isoformat())
 
 
 def liveness_failed(person_id):
