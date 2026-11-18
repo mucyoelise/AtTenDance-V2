@@ -7,11 +7,12 @@ import database
 import liveness
 import privacy
 import recognition
-from conftest import PASSWORD, add_person, csrf_from, fake_encoding
+from conftest import PASSWORD, add_org, add_person, csrf_from, default_gallery, fake_encoding
 
 
 def add_check_in(db, person_id, day, time):
-    db.execute("INSERT INTO attendance (person_id, date, time) VALUES (?, ?, ?)", person_id, day, time)
+    db.execute("INSERT INTO attendance (org_id, person_id, date, time) "
+               "SELECT org_id, id, ?, ? FROM people WHERE id = ?", day, time, person_id)
 
 
 # ---------------------------------------------------------------- access
@@ -168,7 +169,7 @@ def test_register_stores_every_sample(admin, db):
     stored = db.execute("SELECT encoding FROM face_encodings WHERE person_id = ? ORDER BY id", person["id"])
     assert [list(database.decode_face(r["encoding"])) for r in stored] == [list(s) for s in samples]
     # The new person is recognised straight away (cache invalidated).
-    assert app_module.gallery.match(samples[0]).person_id == person["id"]
+    assert default_gallery().match(samples[0]).person_id == person["id"]
 
 
 def test_register_rejects_known_face(admin, db):
@@ -211,7 +212,7 @@ def test_kiosk_check_in_flow(client, db):
     pid = add_person(db, "Elise", "Mucyo", "0781234567", fake_encoding(1))
     kiosk = kiosk_for(client)
     assert client.get("/attendance/status").get_json() == {"state": "idle", "done": False}
-    match = app_module.gallery.match(fake_encoding(1))
+    match = default_gallery().match(fake_encoding(1))
     assert match.status == "known" and match.name == "Elise M."
     for _ in range(recognition.CONFIRM_FRAMES):
         kiosk.observe([recognition.FaceObservation(None, match, OPEN_EYES)])
@@ -235,7 +236,7 @@ def test_kiosk_without_liveness(client, db, monkeypatch):
     monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
     add_person(db, "Elise", "Mucyo", None, fake_encoding(1))
     kiosk = kiosk_for(client)
-    match = app_module.gallery.match(fake_encoding(1))
+    match = default_gallery().match(fake_encoding(1))
     for _ in range(recognition.CONFIRM_FRAMES):
         kiosk.observe([recognition.FaceObservation(None, match)])
     assert client.get("/attendance/status").get_json()["state"] == "confirmed"
@@ -250,7 +251,7 @@ def check_in_without_liveness(client, db, monkeypatch, seed=1):
     monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
     pid = add_person(db, "Elise", "Mucyo", None, fake_encoding(seed))
     kiosk = kiosk_for(client)
-    match = app_module.gallery.match(fake_encoding(seed))
+    match = default_gallery().match(fake_encoding(seed))
     for _ in range(recognition.CONFIRM_FRAMES):
         kiosk.observe([recognition.FaceObservation(None, match)])
     return pid, kiosk
@@ -298,7 +299,7 @@ def test_done_is_disabled_and_rejected_when_already_checked_in(client, db, monke
     press_done(client)
     # Same person again later today, on a fresh kiosk page.
     kiosk = kiosk_for(client)
-    match = app_module.gallery.match(fake_encoding(1))
+    match = default_gallery().match(fake_encoding(1))
     for _ in range(recognition.CONFIRM_FRAMES):
         kiosk.observe([recognition.FaceObservation(None, match)])
     status = client.get("/attendance/status").get_json()
@@ -362,13 +363,13 @@ def test_record_attendance_is_once_per_day(db):
 
 def test_edit_and_remove_refresh_the_gallery(admin, db):
     pid = add_person(db, "Old", "Name", "1", fake_encoding(3))
-    assert app_module.gallery.match(fake_encoding(3)).name == "Old N."
+    assert default_gallery().match(fake_encoding(3)).name == "Old N."
     token = csrf_from(admin, f"/person/{pid}/edit")
     admin.post(f"/person/{pid}/edit", data={"first_name": "New", "last_name": "Name", "contact": "1", "csrf_token": token})
-    assert app_module.gallery.match(fake_encoding(3)).name == "New N."
+    assert default_gallery().match(fake_encoding(3)).name == "New N."
     token = csrf_from(admin, "/remove")
     admin.post("/remove", data={"person_id": pid, "csrf_token": token})
-    assert app_module.gallery.match(fake_encoding(3)).status == "unknown"
+    assert default_gallery().match(fake_encoding(3)).status == "unknown"
 
 
 # ---------------------------------------------------------------- template filter

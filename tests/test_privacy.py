@@ -9,7 +9,7 @@ from cryptography.fernet import Fernet
 import app as app_module
 import database
 import privacy
-from conftest import PASSWORD, add_person, csrf_from, fake_encoding
+from conftest import PASSWORD, add_person, csrf_from, default_gallery, fake_encoding
 
 
 @pytest.fixture
@@ -71,7 +71,7 @@ def test_faces_cli_encrypts_and_decrypts(db, monkeypatch):
     blob = db.execute("SELECT encoding FROM face_encodings")[0]["encoding"]
     assert database.is_encrypted(blob)
     assert "1 of 1 face encodings are encrypted" in runner.invoke(args=["faces", "status"]).output
-    assert app_module.gallery.match(enc).status == "known"
+    assert default_gallery().match(enc).status == "known"
 
     assert "Decrypted 1 face" in runner.invoke(args=["faces", "decrypt"]).output
     assert db.execute("SELECT encoding FROM face_encodings")[0]["encoding"] == enc.tobytes()
@@ -99,7 +99,7 @@ def test_registration_records_consent_and_audit(admin, db):
     consent = db.execute("SELECT * FROM consents")[0]
     assert consent["version"] == privacy.CONSENT_VERSION
     assert consent["text_sha256"] == privacy.consent_sha256()
-    entry = privacy.audit_entries("person_registered")[0]
+    entry = privacy.audit_entries(1, "person_registered")[0]
     assert entry["details"]["name"] == "Elise M." and entry["details"]["samples"] == 3
     assert "Elise M." in str(entry) and "0781234567" not in str(entry), "audit keeps minimal personal data"
     assert consent["given_at"][:10] in admin.get("/known").get_data(as_text=True)
@@ -124,10 +124,10 @@ def test_admin_actions_are_audited(client, db):
     client.post("/logout", data={"csrf_token": csrf_from(client, "/admin")})
 
     assert actions(db) == ["login_failed", "login", "person_updated", "attendance_exported", "person_removed", "logout"]
-    updated = privacy.audit_entries("person_updated")[0]
+    updated = privacy.audit_entries(1, "person_updated")[0]
     assert updated["details"] == {"fields": ["contact"]} and updated["ip"] == "127.0.0.1"
-    assert privacy.audit_entries("person_removed")[0]["details"] == {"name": "Ana U."}
-    assert privacy.audit_entries("login_failed")[0]["actor"] == "public"
+    assert privacy.audit_entries(1, "person_removed")[0]["details"] == {"name": "Ana U."}
+    assert privacy.audit_entries(1, "login_failed")[0]["actor"] == "public"
 
 
 def test_lockout_is_audited_once(client, db):
@@ -139,13 +139,13 @@ def test_lockout_is_audited_once(client, db):
 
 def test_failed_liveness_is_audited(db):
     app_module.liveness_failed(42)
-    entry = privacy.audit_entries("liveness_failed")[0]
+    entry = privacy.audit_entries(1, "liveness_failed")[0]
     assert entry["person_id"] == 42 and entry["actor"] == "kiosk"
 
 
 def test_privacy_page(admin, db, key):
     add_person(db, "A", "B", None, fake_encoding(8))
-    db.execute("INSERT INTO people (first_name, last_name) VALUES ('No', 'Consent')")
+    db.execute("INSERT INTO people (org_id, first_name, last_name) VALUES (1, 'No', 'Consent')")
     html = admin.get("/privacy").get_data(as_text=True)
     assert "1 of 1 encodings encrypted" in html
     assert "2 <span" in html and "registered before consent was recorded" in html
@@ -188,23 +188,23 @@ def test_purge_expired(db, monkeypatch):
     pid = add_person(db, "A", "B", None, fake_encoding(9))
     today = date(2026, 11, 18)
     for days_ago in (31, 30, 1):
-        db.execute("INSERT INTO attendance (person_id, date, time) VALUES (?, ?, '08:00:00')",
+        db.execute("INSERT INTO attendance (org_id, person_id, date, time) VALUES (1, ?, ?, '08:00:00')",
                    pid, (today - timedelta(days=days_ago)).isoformat())
     db.execute("INSERT INTO audit_log (at, actor, action) VALUES ('2026-11-01T09:00:00', 'admin', 'login')")
     db.execute("INSERT INTO audit_log (at, actor, action) VALUES ('2026-11-17T09:00:00', 'admin', 'login')")
 
     assert privacy.purge_expired(today) == {"attendance": 1, "audit": 1}
     assert [r["date"] for r in db.execute("SELECT date FROM attendance ORDER BY date")] == ["2026-10-19", "2026-11-17"]
-    purge = privacy.audit_entries("retention_purge")[0]
+    purge = privacy.audit_entries(1, "retention_purge")[0]
     assert purge["details"]["attendance_deleted"] == 1
     assert privacy.purge_expired(today) == {"attendance": 0, "audit": 0}
-    assert len(privacy.audit_entries("retention_purge")) == 1, "nothing deleted, nothing logged"
+    assert len(privacy.audit_entries(1, "retention_purge")) == 1, "nothing deleted, nothing logged"
 
 
 def test_default_policy_keeps_attendance(db, monkeypatch):
     monkeypatch.delenv("ATTENDANCE_RETENTION_DAYS", raising=False)
     pid = add_person(db, "A", "B", None, fake_encoding(10))
-    db.execute("INSERT INTO attendance (person_id, date, time) VALUES (?, '2001-01-01', '08:00:00')", pid)
+    db.execute("INSERT INTO attendance (org_id, person_id, date, time) VALUES (1, ?, '2001-01-01', '08:00:00')", pid)
     privacy.purge_expired(date(2026, 11, 18))
     assert len(db.execute("SELECT id FROM attendance")) == 1
 

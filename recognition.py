@@ -121,12 +121,16 @@ class Match:
     distance: float | None = None
 
 
-def _load_gallery_from_db():
+def _load_gallery_from_db(org_id):
+    """Encodings of one organization's people only."""
     db = get_db()
     names = {row["id"]: display_name(row["first_name"], row["last_name"])
-             for row in db.execute("SELECT id, first_name, last_name FROM people")}
+             for row in db.execute("SELECT id, first_name, last_name FROM people WHERE org_id = ?", org_id)}
     ids, encodings = [], []
-    for row in db.execute("SELECT id, person_id, encoding FROM face_encodings ORDER BY id"):
+    rows = db.execute("SELECT face_encodings.id, person_id, encoding FROM face_encodings "
+                      "JOIN people ON people.id = face_encodings.person_id "
+                      "WHERE people.org_id = ? ORDER BY face_encodings.id", org_id)
+    for row in rows:
         if row["person_id"] not in names:
             continue
         try:
@@ -143,9 +147,18 @@ def _load_gallery_from_db():
 
 
 class FaceGallery:
-    """In-memory copy of every registered encoding, reloaded when invalidated."""
+    """In-memory copy of one organization's encodings, reloaded when invalidated.
 
-    def __init__(self, loader=_load_gallery_from_db):
+    Pass org_id to load from the database, or a loader() returning
+    (ids, matrix, names) in tests.
+    """
+
+    def __init__(self, org_id=None, loader=None):
+        if loader is None:
+            if org_id is None:
+                raise ValueError("FaceGallery needs an org_id (or a loader)")
+            loader = lambda: _load_gallery_from_db(org_id)  # noqa: E731
+        self.org_id = org_id
         self._loader = loader
         self._lock = threading.Lock()
         self._loaded_at = None
@@ -181,6 +194,37 @@ class FaceGallery:
         if best <= UNCERTAIN_TOLERANCE:
             return Match("uncertain", person_id, name, best)
         return Match("unknown", distance=best)
+
+
+class GalleryRegistry:
+    """One FaceGallery per organization, so a face is only ever compared with
+    the people of the organization the kiosk or admin belongs to."""
+
+    def __init__(self, factory=FaceGallery):
+        self._factory = factory
+        self._lock = threading.Lock()
+        self._galleries = {}
+
+    def for_org(self, org_id):
+        with self._lock:
+            gallery = self._galleries.get(org_id)
+            if gallery is None:
+                gallery = self._galleries[org_id] = self._factory(org_id)
+            return gallery
+
+    def invalidate(self, org_id=None):
+        """Reload one organization's gallery on next use, or every gallery."""
+        with self._lock:
+            if org_id is None:
+                targets = list(self._galleries.values())
+            else:
+                targets = [self._galleries[org_id]] if org_id in self._galleries else []
+        for gallery in targets:
+            gallery.invalidate()
+
+    def clear(self):
+        with self._lock:
+            self._galleries.clear()
 
 
 # ---------------------------------------------------------------- kiosk

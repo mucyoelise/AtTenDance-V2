@@ -6,10 +6,11 @@ import shutil
 import sqlite3
 import threading
 from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SCHEMA_PATH = os.path.join(BASE_DIR, "schema.sql")
 ENCODING_DTYPE = np.dtype("<f8")
@@ -27,6 +28,57 @@ def data_dir():
 
 def database_path():
     return os.environ.get("ATTENDANCE_DB") or os.path.join(data_dir(), "attendance.db")
+
+
+# ---------------------------------------------------------------- organizations
+
+# Every V1-era record belongs to this organization after the v5 upgrade, and a
+# new database starts with it, so the app keeps working as one organization.
+DEFAULT_ORG_ID = 1
+DEFAULT_ORG_NAME = "Default organization"
+DEFAULT_ORG_SLUG = "default"
+
+
+def valid_timezone(name):
+    """True if name is an IANA time zone such as "Africa/Kigali"."""
+    if not name or not isinstance(name, str):
+        return False
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return True
+
+
+def _system_timezone():
+    """The server's IANA zone (from TZ or /etc/localtime), or None if unknown."""
+    candidates = [os.environ.get("TZ", "").lstrip(":")]
+    try:
+        target = os.path.realpath("/etc/localtime")
+        if "zoneinfo/" in target:
+            candidates.append(target.split("zoneinfo/", 1)[1])
+    except OSError:
+        pass
+    return next((name for name in candidates if valid_timezone(name)), None)
+
+
+def default_timezone():
+    """The time zone for the Default organization: DEFAULT_TIMEZONE, else the server's, else UTC."""
+    configured = os.environ.get("DEFAULT_TIMEZONE", "").strip()
+    if configured:
+        if not valid_timezone(configured):
+            raise RuntimeError(f"DEFAULT_TIMEZONE={configured!r} is not a known time zone, e.g. Africa/Kigali")
+        return configured
+    return _system_timezone() or "UTC"
+
+
+def _insert_default_org(conn):
+    now = datetime.now().isoformat(timespec="seconds")
+    conn.execute(
+        "INSERT OR IGNORE INTO organizations (id, name, slug, status, timezone, created_at, approved_at) "
+        "VALUES (?, ?, ?, 'active', ?, ?, ?)",
+        (DEFAULT_ORG_ID, DEFAULT_ORG_NAME, DEFAULT_ORG_SLUG, default_timezone(), now, now),
+    )
 
 
 def get_db():
@@ -210,6 +262,94 @@ CREATE TABLE IF NOT EXISTS attendance (
 """
 
 
+# Schema version 4, frozen so upgrades from versions 1-3 always produce the
+# same tables before the v4 -> v5 step runs.
+_V4_SCHEMA = """
+-- AtTenDance schema, version 4 (tracked in PRAGMA user_version).
+
+CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY,
+    first_name TEXT NOT NULL,
+    last_name TEXT NOT NULL,
+    -- Stored as text so leading zeros (e.g. 078...) are preserved.
+    contact TEXT,
+    -- When the person was registered (ISO date or date-time); absences are
+    -- only counted from this day on.
+    created_at TEXT
+);
+
+-- Several encodings per person (captured from slightly different angles)
+-- make recognition more reliable than a single sample.
+CREATE TABLE IF NOT EXISTS face_encodings (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    -- 128 little-endian float64 values (1024 bytes), never pickle.
+    encoding BLOB NOT NULL,
+    -- ISO timestamp of capture.
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS face_encodings_person ON face_encodings(person_id);
+
+CREATE TABLE IF NOT EXISTS attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    -- ISO date, YYYY-MM-DD.
+    date TEXT NOT NULL,
+    -- 24-hour ISO time, HH:MM:SS, so ORDER BY sorts chronologically.
+    time TEXT NOT NULL,
+    UNIQUE (person_id, date)
+);
+
+-- What each person agreed to, and when. Removed with the person.
+CREATE TABLE IF NOT EXISTS consents (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    -- Version label and SHA-256 of the exact consent text shown at registration.
+    version TEXT NOT NULL,
+    text_sha256 TEXT NOT NULL,
+    given_at TEXT NOT NULL,
+    recorded_by TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS consents_person ON consents(person_id);
+
+-- Administrative and security events. person_id is deliberately not a
+-- foreign key so the record of a removal outlives the person.
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    person_id INTEGER,
+    -- JSON object, never biometric data.
+    details TEXT,
+    ip TEXT
+);
+
+CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log(at);
+
+-- Weekly schedule: the expected start time for each weekday that has a
+-- session. Check-ins later than start_time + grace_minutes count as late.
+CREATE TABLE IF NOT EXISTS schedule (
+    -- 0 = Monday ... 6 = Sunday (Python's date.weekday()).
+    weekday INTEGER PRIMARY KEY CHECK (weekday BETWEEN 0 AND 6),
+    -- HH:MM, 24-hour.
+    start_time TEXT NOT NULL,
+    grace_minutes INTEGER NOT NULL DEFAULT 5 CHECK (grace_minutes >= 0)
+);
+
+-- One-off changes to the weekly schedule: a holiday (start_time NULL) or a
+-- different start time, including a session on a normally free day.
+CREATE TABLE IF NOT EXISTS schedule_exceptions (
+    date TEXT PRIMARY KEY,
+    start_time TEXT,
+    grace_minutes INTEGER CHECK (grace_minutes IS NULL OR grace_minutes >= 0),
+    note TEXT
+);
+"""
+
+
 def _run_statements(conn, sql_text):
     """Run SQL statements one at a time inside the caller's transaction.
 
@@ -279,7 +419,7 @@ def _migrate_v1_to_v2(conn):
         )""")
     conn.execute("INSERT INTO people_v2 (id, first_name, last_name, contact) "
                  "SELECT id, first_name, last_name, contact FROM people")
-    _create_schema(conn)  # IF NOT EXISTS: only adds face_encodings and its index
+    _run_statements(conn, _V4_SCHEMA)  # IF NOT EXISTS: only adds face_encodings and its index
     conn.execute(
         "INSERT INTO face_encodings (person_id, encoding, created_at) "
         "SELECT id, face_encoding, ? FROM people",
@@ -296,7 +436,7 @@ def _migrate_v1_to_v2(conn):
 
 def _migrate_v2_to_v3(conn):
     """Add the consents and audit_log tables."""
-    _create_schema(conn)
+    _run_statements(conn, _V4_SCHEMA)
 
 
 def _migrate_v3_to_v4(conn):
@@ -313,10 +453,55 @@ def _migrate_v3_to_v4(conn):
         ), '9999')
         WHERE created_at IS NULL""")
     conn.execute("UPDATE people SET created_at = ? WHERE created_at IS NULL", (datetime.now().date().isoformat(),))
+    _run_statements(conn, _V4_SCHEMA)
+
+
+def _migrate_v4_to_v5(conn):
+    """Add organizations and put every existing record into the Default organization.
+
+    people, attendance, schedule and schedule_exceptions are rebuilt to add
+    org_id (and the keys that use it); audit_log gains a nullable org_id.
+    """
+    # Keep the old tables under new names, then create the v5 tables.
+    # legacy_alter_table stops SQLite rewriting other tables' REFERENCES people
+    # to point at the renamed copy.
+    conn.execute("PRAGMA legacy_alter_table = ON")
+    for table in ("people", "attendance", "schedule", "schedule_exceptions"):
+        conn.execute(f"ALTER TABLE {table} RENAME TO {table}_v4")
+    conn.execute("PRAGMA legacy_alter_table = OFF")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(audit_log)")}
+    if "org_id" not in columns:
+        conn.execute("ALTER TABLE audit_log ADD COLUMN org_id INTEGER")
     _create_schema(conn)
+    _insert_default_org(conn)
+    org = DEFAULT_ORG_ID
+    conn.execute("INSERT INTO people (id, org_id, first_name, last_name, contact, created_at) "
+                 "SELECT id, ?, first_name, last_name, contact, created_at FROM people_v4", (org,))
+    conn.execute("INSERT INTO attendance (id, org_id, person_id, date, time) "
+                 "SELECT id, ?, person_id, date, time FROM attendance_v4 "
+                 "WHERE person_id IN (SELECT id FROM people_v4)", (org,))
+    conn.execute("INSERT INTO schedule (org_id, weekday, start_time, grace_minutes) "
+                 "SELECT ?, weekday, start_time, grace_minutes FROM schedule_v4", (org,))
+    conn.execute("INSERT INTO schedule_exceptions (org_id, date, start_time, grace_minutes, note) "
+                 "SELECT ?, date, start_time, grace_minutes, note FROM schedule_exceptions_v4", (org,))
+    # AUTOINCREMENT never reuses an id, even of a deleted check-in: keep the
+    # highest id ever issued, not just the highest one still present.
+    used = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'attendance_v4'").fetchone()
+    if used:
+        conn.execute("UPDATE sqlite_sequence SET seq = max(seq, ?) WHERE name = 'attendance'", (used[0],))
+        conn.execute("INSERT INTO sqlite_sequence (name, seq) SELECT 'attendance', ? "
+                     "WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'attendance')", (used[0],))
+    # Every earlier event concerned the one organization the app served.
+    conn.execute("UPDATE audit_log SET org_id = ? WHERE org_id IS NULL", (org,))
+    for table in ("attendance", "schedule", "schedule_exceptions", "people"):
+        conn.execute(f"DROP TABLE {table}_v4")
+    problems = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if problems:
+        raise RuntimeError(f"Foreign key problems after upgrade: {problems[:5]}")
 
 
-_MIGRATIONS = {0: _migrate_legacy_to_v1, 1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4}
+_MIGRATIONS = {0: _migrate_legacy_to_v1, 1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4,
+               4: _migrate_v4_to_v5}
 
 
 def init_db(path=None):
@@ -346,6 +531,7 @@ def init_db(path=None):
                     _MIGRATIONS[step](conn)
             else:
                 _create_schema(conn)
+                _insert_default_org(conn)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.execute("COMMIT")
         except Exception:

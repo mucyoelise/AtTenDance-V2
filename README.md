@@ -48,6 +48,7 @@ Add any of these to `.env`:
 | `FACE_ENCRYPTION_KEY` | none | Encrypts stored face encodings. See below. |
 | `ATTENDANCE_RETENTION_DAYS` | keep forever | Delete check-ins older than this many days. |
 | `AUDIT_RETENTION_DAYS` | `365` | Delete audit-log events older than this many days; `never` keeps them. |
+| `DEFAULT_TIMEZONE` | the server's zone | The organization's time zone (an IANA name such as `Africa/Kigali`). Check-in dates and times use it. It is read when the database is created or upgraded to schema v5; afterwards use `python -m flask --app app org-timezone Africa/Kigali`. **Set it for Docker**, where the server clock is UTC. |
 
 Expired records are deleted once a day while the app runs, or on demand with `python -m flask --app app purge-expired`.
 
@@ -69,7 +70,7 @@ The app creates `attendance.db` automatically on first use. To create it ahead o
 python -m flask --app app init-db
 ```
 
-Upgrading copies the old file to `attendance.db.bak-<timestamp>` first. The upgrade keeps every person and check-in; if any record cannot be converted, nothing is changed. Phone numbers stored by older versions may already have lost a leading zero, so check the Known People list and edit any that look short.
+Upgrading copies the old file to `attendance.db.bak-<timestamp>` first. The schema v5 upgrade puts every existing person, check-in and schedule into a **Default organization**, ready for multiple organizations; nothing changes in the app's pages. The upgrade keeps every person and check-in; if any record cannot be converted, nothing is changed. Phone numbers stored by older versions may already have lost a leading zero, so check the Known People list and edit any that look short.
 
 ### Start the app
 

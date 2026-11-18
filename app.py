@@ -20,11 +20,12 @@ import analytics
 import cv2
 import privacy
 from database import (SCHEMA_VERSION, data_dir, decode_face, encode_face,
-                      encryption_enabled, get_db, init_db, is_encrypted)
+                      encryption_enabled, get_db, init_db, is_encrypted, valid_timezone)
 from liveness import challenge_factory
 from myfunctions import VideoCamera, apology
+from organizations import DEFAULT_ORG_ID, org_now, org_of_person, org_today
 from privacy import audit
-from recognition import (ENROLL_MIN_SAMPLES, Enrollment, FaceGallery, KioskState,
+from recognition import (ENROLL_MIN_SAMPLES, Enrollment, GalleryRegistry, KioskState,
                          SessionRegistry, display_name, make_attendance_processor,
                          make_registration_processor)
 
@@ -75,23 +76,40 @@ _analysis_slots = threading.BoundedSemaphore(MAX_PARALLEL_ANALYSES)
 # Largest frame side analysed; bigger frames are scaled down first.
 MAX_FRAME_SIDE = 1280
 
-# Registered encodings, cached in memory and reloaded after people change.
-gallery = FaceGallery()
+# Registered encodings, one cached gallery per organization, reloaded after
+# that organization's people change.
+galleries = GalleryRegistry()
+
+
+def current_org_id():
+    """The organization the current request acts for.
+
+    Always derived on the server, never from request data. Until accounts
+    exist, every admin and kiosk works for the Default organization.
+    """
+    return DEFAULT_ORG_ID
 # How long after a check-in the kiosk's Done button still confirms it.
 DONE_CONFIRMATION_SECONDS = 120
 
 
 def record_attendance(person_id):
-    """Store today's check-in once. Returns (stored HH:MM:SS, already_checked_in)."""
+    """Store today's check-in once. Returns (stored HH:MM:SS, already_checked_in).
+
+    "Today" and the time are in the person's organization's time zone, and
+    the row is filed under that organization.
+    """
     db = get_db()
-    now = datetime.now()
+    org_id = org_of_person(person_id)
+    if org_id is None:
+        raise LookupError(f"Person {person_id} does not exist")
+    now = org_now(org_id)
     today = now.date().isoformat()
     existing = db.execute("SELECT time FROM attendance WHERE person_id = ? AND date = ?", person_id, today)
     if existing:
         return existing[0]["time"], True
     # The UNIQUE(person_id, date) constraint keeps concurrent kiosks idempotent.
-    db.execute("INSERT OR IGNORE INTO attendance (person_id, date, time) VALUES (?, ?, ?)",
-               person_id, today, now.strftime("%H:%M:%S"))
+    db.execute("INSERT OR IGNORE INTO attendance (org_id, person_id, date, time) VALUES (?, ?, ?, ?)",
+               org_id, person_id, today, now.strftime("%H:%M:%S"))
     stored = db.execute("SELECT time FROM attendance WHERE person_id = ? AND date = ?", person_id, today)
     return stored[0]["time"], False
 
@@ -105,7 +123,8 @@ privacy.retention_policy()  # fail at startup on an invalid retention setting
 
 
 def liveness_failed(person_id):
-    audit("liveness_failed", "kiosk", person_id=person_id, details={"mode": LIVENESS_MODE})
+    audit("liveness_failed", "kiosk", person_id=person_id, details={"mode": LIVENESS_MODE},
+          org_id=org_of_person(person_id))
 
 
 def new_kiosk():
@@ -135,7 +154,7 @@ _login_lock = threading.Lock()
 def log_event(action, person_id=None, **details):
     """Audit an action taken in the current request."""
     audit(action, "admin" if session.get("admin") else "public", person_id=person_id,
-          details=details or None, ip=request.remote_addr)
+          details=details or None, ip=request.remote_addr, org_id=current_org_id())
 
 
 # ---------------------------------------------------------------- command line
@@ -148,6 +167,22 @@ def init_db_command():
         click.echo(f"Database upgraded. The previous file was backed up to {backup}")
     else:
         click.echo("Database is ready.")
+
+
+@app.cli.command("org-timezone")
+@click.argument("zone", required=False)
+def org_timezone_command(zone):
+    """Show or set the Default organization's time zone, e.g. Africa/Kigali."""
+    db = get_db()
+    current = db.execute("SELECT timezone FROM organizations WHERE id = ?", DEFAULT_ORG_ID)[0]["timezone"]
+    if not zone:
+        click.echo(current)
+        return
+    if not valid_timezone(zone):
+        raise click.ClickException(f"{zone!r} is not a known time zone. Use an IANA name such as Africa/Kigali.")
+    db.execute("UPDATE organizations SET timezone = ? WHERE id = ?", zone, DEFAULT_ORG_ID)
+    audit("org_timezone_changed", "cli", details={"from": current, "to": zone}, org_id=DEFAULT_ORG_ID)
+    click.echo(f"Time zone changed from {current} to {zone}.")
 
 
 @app.cli.command("purge-expired")
@@ -194,7 +229,7 @@ def _rewrite_faces(encrypt):
         db.execute("UPDATE face_encodings SET encoding = ? WHERE id = ?",
                    encode_face(decode_face(row["encoding"]), encrypt=encrypt), row["id"])
         changed += 1
-    gallery.invalidate()
+    galleries.invalidate()
     return changed
 
 
@@ -428,11 +463,13 @@ def percent(value):
 @app.route("/admin")
 @login_required
 def admin_home():
-    selected = valid_date(request.args.get("date")) or date.today()
-    overview = analytics.day_overview(get_db(), selected)
+    org_id = current_org_id()
+    today = org_today(org_id)
+    selected = valid_date(request.args.get("date")) or today
+    overview = analytics.day_overview(get_db(), org_id, selected, today)
     return render_template("index.html", attendees=overview["present"], missing=overview["missing"],
                            session_info=overview["session"], schedule_configured=overview["schedule_configured"],
-                           date=selected.isoformat(), is_today=selected == date.today())
+                           date=selected.isoformat(), is_today=selected == today)
 
 
 @app.route("/known")
@@ -443,25 +480,27 @@ def known():
            "(SELECT given_at FROM consents WHERE consents.person_id = people.id ORDER BY id DESC LIMIT 1) AS consent_at, "
            "(SELECT COUNT(*) FROM face_encodings WHERE face_encodings.person_id = people.id) AS samples, "
            "(SELECT MAX(date) FROM attendance WHERE attendance.person_id = people.id) AS last_seen "
-           "FROM people")
-    params = []
+           "FROM people WHERE org_id = ?")
+    org_id = current_org_id()
+    params = [org_id]
     if query:
         # "!" escapes LIKE wildcards (a backslash confuses cs50's SQL tokenizer).
         pattern = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
-        sql += (" WHERE first_name LIKE ? ESCAPE '!' OR last_name LIKE ? ESCAPE '!' "
-                "OR (first_name || ' ' || last_name) LIKE ? ESCAPE '!' OR contact LIKE ? ESCAPE '!'")
-        params = [pattern] * 4
+        sql += (" AND (first_name LIKE ? ESCAPE '!' OR last_name LIKE ? ESCAPE '!' "
+                "OR (first_name || ' ' || last_name) LIKE ? ESCAPE '!' OR contact LIKE ? ESCAPE '!')")
+        params += [pattern] * 4
     sql += " ORDER BY last_name, first_name"
-    total = get_db().execute("SELECT COUNT(*) AS n FROM people")[0]["n"]
+    total = get_db().execute("SELECT COUNT(*) AS n FROM people WHERE org_id = ?", org_id)[0]["n"]
     return render_template("list.html", people=get_db().execute(sql, *params), query=query, total=total,
-                           date=date.today())
+                           date=org_today(org_id))
 
 
 @app.route("/attendance.csv")
 @login_required
 def export_attendance():
-    selected = valid_date(request.args.get("date")) or date.today()
-    overview = analytics.day_overview(get_db(), selected)
+    org_id = current_org_id()
+    selected = valid_date(request.args.get("date")) or org_today(org_id)
+    overview = analytics.day_overview(get_db(), org_id, selected)
     rows = [[r["first_name"], r["last_name"], r["contact"], selected.isoformat(), clock_time(r["time"]),
              STATUS_LABELS[r["status"]], r["minutes_late"] or ""] for r in overview["present"]]
     log_event("attendance_exported", date=selected.isoformat(), rows=len(rows))
@@ -476,7 +515,7 @@ PERIOD_PRESETS = {"7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days"
 
 def selected_period():
     """(start, end, preset) from ?days=7|30|90 or ?start=&end=; defaults to 30 days."""
-    today = date.today()
+    today = org_today(current_org_id())
     start, end = valid_date(request.args.get("start")), valid_date(request.args.get("end"))
     if start and end and start <= end:
         return start, min(end, today), None
@@ -490,7 +529,7 @@ def selected_period():
 @login_required
 def dashboard():
     start, end, preset = selected_period()
-    report = analytics.build_report(get_db(), start, end)
+    report = analytics.build_report(get_db(), current_org_id(), start, end)
     rate_chart = analytics.column_chart([d["rate"] for d in report.daily], top=1)
     arrival_chart = analytics.column_chart([b["count"] for b in report.arrivals], max_bar=24, min_band=40)
     return render_template("dashboard.html", report=report, start=start, end=end, preset=preset,
@@ -502,7 +541,7 @@ def dashboard():
 @login_required
 def export_dashboard():
     start, end, _ = selected_period()
-    report = analytics.build_report(get_db(), start, end)
+    report = analytics.build_report(get_db(), current_org_id(), start, end)
     rows = [[p.first_name, p.last_name, p.expected, p.present, p.late, p.absences,
              "" if p.rate is None else f"{p.rate * 100:.0f}", f"{p.average_minutes_late:.0f}" if p.late else "",
              p.consecutive_absences, p.last_seen.isoformat() if p.last_seen else "", "yes" if p.at_risk else "no"]
@@ -517,16 +556,19 @@ def export_dashboard():
 @login_required
 def person_detail(person_id):
     db = get_db()
-    found = db.execute("SELECT id, first_name, last_name, contact, created_at FROM people WHERE id = ?", person_id)
+    org_id = current_org_id()
+    found = db.execute("SELECT id, first_name, last_name, contact, created_at FROM people WHERE id = ? AND org_id = ?",
+                       person_id, org_id)
     if not found:
         return apology("We couldn't find that person.", 404)
     person = found[0]
-    today = date.today()
+    today = org_today(org_id)
     start = today - timedelta(days=89)
-    schedule = analytics.load_schedule(db)
-    rows = db.execute("SELECT date, time FROM attendance WHERE person_id = ? AND date >= ?", person_id, start.isoformat())
+    schedule = analytics.load_schedule(db, org_id)
+    rows = db.execute("SELECT date, time FROM attendance WHERE org_id = ? AND person_id = ? AND date >= ?",
+                      org_id, person_id, start.isoformat())
     check_ins = {analytics.to_date(r["date"]): r["time"] for r in rows}
-    all_days = db.execute("SELECT DISTINCT date FROM attendance WHERE date >= ?", start.isoformat())
+    all_days = db.execute("SELECT DISTINCT date FROM attendance WHERE org_id = ? AND date >= ?", org_id, start.isoformat())
     sessions = analytics.session_days(schedule, start, today, [analytics.to_date(r["date"]) for r in all_days])
     stats = analytics.person_stats(person, sessions, check_ins, today)
     history = analytics.person_day_statuses(person, sessions, check_ins, today)
@@ -555,6 +597,7 @@ def _grace(value, default=None):
 @login_required
 def schedule():
     db = get_db()
+    org_id = current_org_id()
     if request.method == "POST":
         rows, errors = [], []
         for weekday, name in enumerate(analytics.WEEKDAYS):
@@ -574,9 +617,10 @@ def schedule():
             return redirect(url_for("schedule"))
         db.execute("BEGIN")
         try:
-            db.execute("DELETE FROM schedule")
+            db.execute("DELETE FROM schedule WHERE org_id = ?", org_id)
             for weekday, start, grace in rows:
-                db.execute("INSERT INTO schedule (weekday, start_time, grace_minutes) VALUES (?, ?, ?)", weekday, start, grace)
+                db.execute("INSERT INTO schedule (org_id, weekday, start_time, grace_minutes) VALUES (?, ?, ?, ?)",
+                           org_id, weekday, start, grace)
             db.execute("COMMIT")
         except Exception:
             db.execute("ROLLBACK")
@@ -584,11 +628,12 @@ def schedule():
         log_event("schedule_updated", days={analytics.WEEKDAYS[w]: f"{s} +{g} min" for w, s, g in rows})
         flash("Schedule saved.")
         return redirect(url_for("schedule"))
-    weekly = {r["weekday"]: r for r in db.execute("SELECT * FROM schedule")}
-    exceptions = db.execute("SELECT * FROM schedule_exceptions WHERE date >= ? ORDER BY date",
-                            (date.today() - timedelta(days=90)).isoformat())
+    today = org_today(org_id)
+    weekly = {r["weekday"]: r for r in db.execute("SELECT * FROM schedule WHERE org_id = ?", org_id)}
+    exceptions = db.execute("SELECT * FROM schedule_exceptions WHERE org_id = ? AND date >= ? ORDER BY date",
+                            org_id, (today - timedelta(days=90)).isoformat())
     return render_template("schedule.html", weekdays=analytics.WEEKDAYS, weekly=weekly, exceptions=exceptions,
-                           default_grace=analytics.DEFAULT_GRACE_MINUTES, today=date.today().isoformat())
+                           default_grace=analytics.DEFAULT_GRACE_MINUTES, today=today.isoformat())
 
 
 @app.route("/schedule/exceptions", methods=["POST"])
@@ -608,8 +653,8 @@ def add_schedule_exception():
     elif request.form.get("grace") and grace is None:
         flash("Grace period must be 0 to 240 minutes.", "danger")
     else:
-        get_db().execute("INSERT OR REPLACE INTO schedule_exceptions (date, start_time, grace_minutes, note) VALUES (?, ?, ?, ?)",
-                         day.isoformat(), start.strftime("%H:%M") if start else None,
+        get_db().execute("INSERT OR REPLACE INTO schedule_exceptions (org_id, date, start_time, grace_minutes, note) "
+                         "VALUES (?, ?, ?, ?, ?)", current_org_id(), day.isoformat(), start.strftime("%H:%M") if start else None,
                          grace if kind == "session" else None, note)
         log_event("schedule_exception_saved", date=day.isoformat(),
                   start=start.strftime("%H:%M") if start else "no session")
@@ -622,7 +667,7 @@ def add_schedule_exception():
 def delete_schedule_exception(day):
     parsed = valid_date(day)
     if parsed:
-        get_db().execute("DELETE FROM schedule_exceptions WHERE date = ?", parsed.isoformat())
+        get_db().execute("DELETE FROM schedule_exceptions WHERE org_id = ? AND date = ?", current_org_id(), parsed.isoformat())
         log_event("schedule_exception_removed", date=parsed.isoformat())
         flash("Exception removed.")
     return redirect(url_for("schedule"))
@@ -631,7 +676,9 @@ def delete_schedule_exception(day):
 @app.route("/person/<int:person_id>/edit", methods=["GET", "POST"])
 @login_required
 def edit_person(person_id):
-    person = get_db().execute("SELECT id, first_name, last_name, contact FROM people WHERE id = ?", person_id)
+    org_id = current_org_id()
+    person = get_db().execute("SELECT id, first_name, last_name, contact FROM people WHERE id = ? AND org_id = ?",
+                              person_id, org_id)
     if not person:
         return apology("We couldn't find that person.", 404)
     if request.method == "POST":
@@ -644,8 +691,9 @@ def edit_person(person_id):
         if contact and not contact.isdigit():
             flash("Enter the phone number using digits only.", "danger")
             return render_template("edit.html", person=person[0])
-        get_db().execute("UPDATE people SET first_name = ?, last_name = ?, contact = ? WHERE id = ?", first, last, contact or None, person_id)
-        gallery.invalidate()
+        get_db().execute("UPDATE people SET first_name = ?, last_name = ?, contact = ? WHERE id = ? AND org_id = ?",
+                         first, last, contact or None, person_id, org_id)
+        galleries.invalidate(org_id)
         old = person[0]
         changed = [field for field, value in (("first_name", first), ("last_name", last), ("contact", contact or None))
                    if old[field] != value]
@@ -660,22 +708,25 @@ def edit_person(person_id):
 @login_required
 def remove():
     db = get_db()
+    org_id = current_org_id()
     if request.method == "POST":
         person_id = request.form.get("person_id", type=int)
         if not person_id:
             return apology("Choose a person to remove.")
-        found = db.execute("SELECT first_name, last_name FROM people WHERE id = ?", person_id)
+        found = db.execute("SELECT first_name, last_name FROM people WHERE id = ? AND org_id = ?", person_id, org_id)
         if not found:
             return apology("We couldn't find that person.", 404)
+        # The person is confirmed to be in this organization above.
         # ON DELETE CASCADE also covers these; deleting explicitly keeps intent obvious.
         db.execute("DELETE FROM attendance WHERE person_id = ?", person_id)
         db.execute("DELETE FROM face_encodings WHERE person_id = ?", person_id)
-        db.execute("DELETE FROM people WHERE id = ?", person_id)
-        gallery.invalidate()
+        db.execute("DELETE FROM people WHERE id = ? AND org_id = ?", person_id, org_id)
+        galleries.invalidate(org_id)
         log_event("person_removed", person_id, name=display_name(found[0]["first_name"], found[0]["last_name"]))
         flash("Person and attendance history removed.")
         return redirect(url_for("known"))
-    return render_template("remove.html", people=db.execute("SELECT id, first_name, last_name FROM people ORDER BY last_name, first_name"),
+    people = db.execute("SELECT id, first_name, last_name FROM people WHERE org_id = ? ORDER BY last_name, first_name", org_id)
+    return render_template("remove.html", people=people,
                            selected=request.args.get("person_id", type=int))
 
 
@@ -686,11 +737,14 @@ def privacy_page():
     if action not in privacy.AUDIT_ACTIONS:
         action = None
     db = get_db()
-    encodings = db.execute("SELECT encoding FROM face_encodings")
+    org_id = current_org_id()
+    encodings = db.execute("SELECT encoding FROM face_encodings JOIN people ON people.id = face_encodings.person_id "
+                           "WHERE people.org_id = ?", org_id)
     summary = {
-        "people": db.execute("SELECT COUNT(*) AS n FROM people")[0]["n"],
+        "people": db.execute("SELECT COUNT(*) AS n FROM people WHERE org_id = ?", org_id)[0]["n"],
         "without_consent": db.execute(
-            "SELECT COUNT(*) AS n FROM people WHERE id NOT IN (SELECT person_id FROM consents)")[0]["n"],
+            "SELECT COUNT(*) AS n FROM people WHERE org_id = ? AND id NOT IN (SELECT person_id FROM consents)",
+            org_id)[0]["n"],
         "encodings": len(encodings),
         "encrypted": sum(is_encrypted(r["encoding"]) for r in encodings),
         "key_set": encryption_enabled(),
@@ -698,7 +752,7 @@ def privacy_page():
         "retention": privacy.retention_policy(),
         "consent_version": privacy.CONSENT_VERSION,
     }
-    return render_template("privacy.html", entries=privacy.audit_entries(action), actions=privacy.AUDIT_ACTIONS,
+    return render_template("privacy.html", entries=privacy.audit_entries(org_id, action), actions=privacy.AUDIT_ACTIONS,
                            selected_action=action, summary=summary)
 
 
@@ -731,11 +785,12 @@ def register():
         return retry(f"Not enough face samples yet. Follow the prompts under the camera until at least {ENROLL_MIN_SAMPLES} are captured.")
 
     db = get_db()
-    captured_at = datetime.now().isoformat(timespec="seconds")
+    org_id = current_org_id()
+    captured_at = org_now(org_id).isoformat(timespec="seconds")
     db.execute("BEGIN")
     try:
-        person_id = db.execute("INSERT INTO people (first_name, last_name, contact, created_at) VALUES (?, ?, ?, ?)",
-                               form["f_name"], form["l_name"], form["contact"], captured_at)
+        person_id = db.execute("INSERT INTO people (org_id, first_name, last_name, contact, created_at) VALUES (?, ?, ?, ?, ?)",
+                               org_id, form["f_name"], form["l_name"], form["contact"], captured_at)
         samples = enrollment.samples()
         for sample in samples:
             db.execute("INSERT INTO face_encodings (person_id, encoding, created_at) VALUES (?, ?, ?)",
@@ -745,7 +800,7 @@ def register():
     except Exception:
         db.execute("ROLLBACK")
         raise
-    gallery.invalidate()
+    galleries.invalidate(org_id)
     log_event("person_registered", person_id, name=display_name(form["f_name"], form["l_name"]),
               samples=len(samples), consent_version=privacy.CONSENT_VERSION,
               encrypted=encryption_enabled())
@@ -779,8 +834,11 @@ def finishable_confirmation(kiosk):
     confirmation = kiosk.recent_confirmation(DONE_CONFIRMATION_SECONDS) if kiosk else None
     if not confirmation or confirmation.already:
         return None
-    stored = get_db().execute("SELECT time FROM attendance WHERE person_id = ? AND date = ?",
-                              confirmation.person_id, date.today().isoformat())
+    org_id = org_of_person(confirmation.person_id)
+    if org_id is None:
+        return None
+    stored = get_db().execute("SELECT time FROM attendance WHERE org_id = ? AND person_id = ? AND date = ?",
+                              org_id, confirmation.person_id, org_today(org_id).isoformat())
     if not stored or stored[0]["time"] != confirmation.time:
         return None
     return confirmation
@@ -860,7 +918,7 @@ def analyse_frame(token, make_processor):
 def attendance_frame():
     token = session_token("attendance_token")
     kiosk = kiosks.get(token)
-    payload, code = analyse_frame(token, lambda: make_attendance_processor(gallery, kiosk))
+    payload, code = analyse_frame(token, lambda: make_attendance_processor(galleries.for_org(current_org_id()), kiosk))
     payload["status"] = kiosk_status(kiosk)
     return jsonify(payload), code
 
@@ -871,7 +929,7 @@ def register_frame():
         return jsonify(error="login", message="Log in again to continue registering."), 401
     token = session_token("enroll_token")
     enrollment = enrollments.get(token)
-    payload, code = analyse_frame(token, lambda: make_registration_processor(gallery, enrollment))
+    payload, code = analyse_frame(token, lambda: make_registration_processor(galleries.for_org(current_org_id()), enrollment))
     payload["status"] = enrollment.status()
     return jsonify(payload), code
 
@@ -905,9 +963,11 @@ def video_feed(mode):
     if mode == "register" and not session.get("admin"):
         return redirect(url_for("login", next=request.path))
     if mode == "attendance":
-        processor = make_attendance_processor(gallery, kiosks.get(session_token("attendance_token")))
+        processor = make_attendance_processor(galleries.for_org(current_org_id()),
+                                              kiosks.get(session_token("attendance_token")))
     else:
-        processor = make_registration_processor(gallery, enrollments.get(session_token("enroll_token")))
+        processor = make_registration_processor(galleries.for_org(current_org_id()),
+                                                enrollments.get(session_token("enroll_token")))
     try:
         camera = VideoCamera(processor)
         if not camera.video.isOpened():

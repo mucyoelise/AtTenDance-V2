@@ -30,7 +30,7 @@ def fresh_state(tmp_path, monkeypatch):
     """Give every test its own empty database and clean in-memory state."""
     monkeypatch.setenv("ATTENDANCE_DB", str(tmp_path / "attendance.db"))
     monkeypatch.setattr(database, "_db", None)
-    app_module.gallery.invalidate()
+    app_module.galleries.clear()
     app_module.kiosks.clear()
     app_module.enrollments.clear()
     app_module._login_failures.clear()
@@ -67,10 +67,20 @@ def fake_encoding(seed):
     return np.random.default_rng(seed).normal(0, 0.1, 128)
 
 
-def add_person(db, first, last, contact, *encodings):
-    person_id = db.execute("INSERT INTO people (first_name, last_name, contact) VALUES (?, ?, ?)",
-                           first, last, contact)
+def add_person(db, first, last, contact, *encodings, org_id=database.DEFAULT_ORG_ID):
+    person_id = db.execute("INSERT INTO people (org_id, first_name, last_name, contact) VALUES (?, ?, ?, ?)",
+                           org_id, first, last, contact)
     for encoding in encodings:
         db.execute("INSERT INTO face_encodings (person_id, encoding, created_at) VALUES (?, ?, ?)",
                    person_id, database.encode_face(encoding), "2026-11-18T08:00:00")
     return person_id
+
+
+def add_org(db, name, slug, timezone="UTC", status="active"):
+    """A second organization, for isolation tests."""
+    return db.execute("INSERT INTO organizations (name, slug, status, timezone, created_at) "
+                      "VALUES (?, ?, ?, ?, '2026-11-18T08:00:00')", name, slug, status, timezone)
+
+
+def default_gallery():
+    return app_module.galleries.for_org(database.DEFAULT_ORG_ID)

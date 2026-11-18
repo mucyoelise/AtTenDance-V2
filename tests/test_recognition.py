@@ -79,11 +79,11 @@ def test_gallery_loads_from_database(db):
     enc1, enc2 = fake_encoding(1), fake_encoding(2)
     pid = add_person(db, "Elise", "Mucyo", "0781234567", enc1, enc2)
     db.execute("INSERT INTO face_encodings (person_id, encoding, created_at) VALUES (?, ?, 'x')", pid, b"bad")
-    ids, matrix, names = rec.FaceGallery().snapshot()
+    ids, matrix, names = rec.FaceGallery(org_id=1).snapshot()
     assert list(ids) == [pid, pid]
     assert matrix.shape == (2, 128)
     assert names == {pid: "Elise M."}
-    assert rec.FaceGallery().match(enc2).status == "known"
+    assert rec.FaceGallery(org_id=1).match(enc2).status == "known"
 
 
 def test_display_name():
