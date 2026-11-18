@@ -17,7 +17,7 @@ def search(org_id, query=""):
            "FROM people WHERE org_id = ?")
     params = [org_id]
     if query:
-        # "!" escapes LIKE wildcards (a backslash confuses cs50's SQL tokenizer).
+        # "!" escapes LIKE wildcards in the search text.
         pattern = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
         sql += (" AND (first_name LIKE ? ESCAPE '!' OR last_name LIKE ? ESCAPE '!' "
                 "OR (first_name || ' ' || last_name) LIKE ? ESCAPE '!' OR contact LIKE ? ESCAPE '!')")
