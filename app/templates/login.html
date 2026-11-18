@@ -4,10 +4,9 @@
 <div class="form-card text-start">
   <h3 class="form-title">Log in</h3>
   {% if setup_required %}
-  <p>No accounts exist yet. From the project folder, create the platform owner and the Default organization's first administrator:</p>
-  <pre class="text-start"><code>python -m flask --app app create-owner
-python -m flask --app app create-admin</code></pre>
-  <p>In Docker, put <code>docker compose exec app</code> in front of each command.</p>
+  <p>No accounts exist yet. On the server, from the project folder, get a one-time link to create the platform owner:</p>
+  <pre class="text-start"><code>python -m flask --app app setup-token</code></pre>
+  <p>In Docker: <code>docker compose exec app python -m flask --app app setup-token</code>. Open the link it prints within 60 minutes. The owner can then invite each organization's administrator by email.</p>
   {% else %}
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

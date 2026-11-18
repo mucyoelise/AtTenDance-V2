@@ -1,29 +1,14 @@
 """Command-line tools: python -m flask --app app <command>."""
 import os
-from functools import wraps
 
 import click
 
 from app.models.db import DEFAULT_ORG_ID, data_dir
 from app.models.migrations import init_db
 from app.security.face_encryption import encryption_enabled
-from app.services import accounts, faces, privacy
-from app.services.organizations import get_org, get_org_by_slug, set_timezone
+from app.services import faces, owner, privacy
+from app.services.organizations import get_org, set_timezone
 from app.services.privacy import audit
-
-
-def _echo_account_error(fn):
-    @wraps(fn)
-    def wrapped(*args, **kwargs):
-        try:
-            return fn(*args, **kwargs)
-        except accounts.AccountError as error:
-            raise click.ClickException(str(error)) from None
-    return wrapped
-
-
-_password_option = click.option("--password", prompt=True, hide_input=True, confirmation_prompt=True,
-                                help="Prompted for (hidden) if omitted.")
 
 
 @click.command("init-db")
@@ -51,51 +36,37 @@ def org_timezone_command(zone):
     click.echo(f"Time zone changed from {previous} to {zone}.")
 
 
-@click.command("create-owner")
-@click.option("--email", prompt=True)
-@click.option("--name", prompt=True)
-@_password_option
-@_echo_account_error
-def create_owner_command(email, name, password):
-    """Create the platform owner account (approves organizations; not an organization admin)."""
-    user_id = accounts.create_user(email, name, password, owner=True, verified=True)
-    audit("owner_created", "cli", details={"email": accounts.normalize_email(email)}, user_id=user_id)
-    click.echo(f"Platform owner {accounts.normalize_email(email)} created.")
+def _link_for(path, token):
+    from app.services import mailer
+    return mailer.link(path, token=token)
 
 
-@click.command("create-admin")
-@click.option("--email", prompt=True)
-@click.option("--name", prompt=True)
-@click.option("--org", "org_slug", default="default", show_default=True, help="The organization's slug.")
-@_password_option
-@_echo_account_error
-def create_admin_command(email, name, org_slug, password):
-    """Create an administrator account for an active organization."""
-    org = get_org_by_slug(org_slug)
-    if not org:
-        raise click.ClickException(f"No organization with the slug {org_slug!r}.")
-    if org["status"] != "active":
-        raise click.ClickException(f"{org['name']} is {org['status']}, not active.")
-    user_id = accounts.create_org_admin(email, name, password, org["id"])
-    audit("admin_created", "cli", details={"email": accounts.normalize_email(email)},
-          org_id=org["id"], user_id=user_id)
-    click.echo(f"{accounts.normalize_email(email)} is now an administrator of {org['name']}.")
+@click.command("setup-token")
+def setup_token_command():
+    """Print a one-time link (valid 60 minutes) to create the platform owner on the web.
+    Works only while no platform owner exists."""
+    try:
+        token = owner.issue_setup_token()
+    except owner.OwnerError as error:
+        raise click.ClickException(str(error)) from None
+    audit("owner_setup_link_issued", "cli")
+    click.echo("Open this link in a browser within 60 minutes to create the platform owner (it works once):")
+    click.echo(_link_for("/setup", token))
+    click.echo("If PUBLIC_BASE_URL is not this server's address, replace the beginning of the link.")
 
 
-@click.command("reset-password")
-@click.option("--email", prompt=True)
-@_password_option
-@_echo_account_error
-def reset_password_command(email, password):
-    """Set a new password for an account and sign out all its sessions."""
-    user = accounts.find_user(email)
-    if not user:
-        raise click.ClickException("No account with that email.")
-    accounts.set_password(user["id"], password)
-    accounts.end_all_sessions(user["id"])
-    membership = accounts.membership_of(user["id"])
-    audit("password_reset", "cli", org_id=membership["org_id"] if membership else None, user_id=user["id"])
-    click.echo(f"Password changed for {user['email']}. Their sessions have been signed out.")
+@click.command("recover-owner")
+@click.option("--email", prompt=True, help="The platform owner's email address.")
+def recover_owner_command(email):
+    """Emergency: print a one-time link (valid 30 minutes) that sets a new owner password
+    and removes their two-step verification."""
+    try:
+        user, token = owner.issue_recovery_token(email)
+    except owner.OwnerError as error:
+        raise click.ClickException(str(error)) from None
+    audit("owner_recovery_link_issued", "cli", user_id=user["id"])
+    click.echo(f"Open this link within 30 minutes to recover {user['email']} (it works once):")
+    click.echo(_link_for("/recover-owner", token))
 
 
 @click.command("purge-expired")
@@ -158,5 +129,5 @@ def faces_status():
                f"FACE_ENCRYPTION_KEY is {'set' if encryption_enabled() else 'not set'}.")
 
 
-COMMANDS = [init_db_command, org_timezone_command, create_owner_command, create_admin_command,
-            reset_password_command, purge_expired_command, make_cert_command, faces_cli]
+COMMANDS = [init_db_command, org_timezone_command, setup_token_command, recover_owner_command,
+            purge_expired_command, make_cert_command, faces_cli]

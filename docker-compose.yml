@@ -2,7 +2,7 @@
 #   SITE_ADDRESS=attendance.example.org docker compose up -d   # public domain: trusted certificate
 #   SITE_ADDRESS=192.168.1.20 docker compose up -d             # LAN address: Caddy's local CA
 # Put DEFAULT_TIMEZONE in .env first (the container clock is UTC), then create the
-# first accounts: docker compose exec app python -m flask --app app create-owner
+# platform owner with the one-time link from: docker compose exec app python -m flask --app app setup-token
 #
 # Separate from AtTenDance V1: its own project name (so containers and volumes
 # are never shared with V1) and host ports 8080/8443 instead of 80/443.

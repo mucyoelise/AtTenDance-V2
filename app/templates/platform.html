@@ -59,7 +59,7 @@
           <th scope="col">Organization ID</th>
           <th scope="col">Status</th>
           <th scope="col">Time zone</th>
-          <th scope="col" class="text-center">Admins</th>
+          <th scope="col" class="text-center" title="Administrators who can sign in">Admins</th>
           <th scope="col" class="text-center">Members</th>
           <th scope="col" class="text-center">People</th>
           <th scope="col">Action</th>
@@ -81,6 +81,14 @@
             <form method="post" action="{{ url_for('platform.decide', org_id=org.id, decision=decision) }}" class="d-inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button class="btn btn-sm btn-outline" type="submit">{{ "Suspend" if decision == 'suspend' else "Reactivate" }}</button>
+            </form>
+            {% endif %}
+            {% if org.status == 'active' and org.admins == 0 %}
+            <form method="post" action="{{ url_for('platform.invite_admin', org_id=org.id) }}" class="d-inline-flex gap-1 mt-1">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input class="form-control form-control-sm" name="email" type="email" maxlength="254" required
+                     placeholder="Administrator's email" aria-label="Email of the administrator to invite to {{ org.name }}">
+              <button class="btn btn-sm" type="submit">Invite admin</button>
             </form>
             {% endif %}
           </td>

@@ -188,6 +188,8 @@ ACCESS = {
     "privacy.privacy_page": "admin", "organizations.settings": "admin", "members.member_list": "admin",
     "members.member_action": "admin",
     "platform.platform_home": "owner", "platform.platform_audit": "owner", "platform.decide": "owner",
+    "platform.platform_accounts": "owner", "platform.account_action": "owner", "platform.invite_admin": "owner",
+    "setup.owner_setup": "public", "setup.recover_owner": "public", "setup.accept_invite": "public",
 }
 ALLOWED = {"public": {"anonymous", "member", "admin", "owner"}, "account": {"member", "admin", "owner"},
            "member": {"member", "admin"}, "admin": {"admin"}, "owner": {"owner"}}

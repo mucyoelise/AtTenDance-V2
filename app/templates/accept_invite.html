@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block title %}Accept invitation{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">Administer {{ org.name if valid else "an organization" }}</h3>
+  {% if valid %}
+  <p>The platform owner invited <strong>{{ email }}</strong> to be the administrator of <strong>{{ org.name }}</strong>. Administrators must use two-step verification: have an authenticator app on your phone ready.</p>
+  <form method="post" action="{{ url_for('setup.accept_invite') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% if existing %}
+    <p>You already have an account with this address. Confirm with its password.</p>
+    <div class="mb-2">
+      <label class="form-label" for="password">Password</label>
+      <input class="form-control" id="password" name="password" type="password" maxlength="256" required
+             autocomplete="current-password" autofocus>
+    </div>
+    {% else %}
+    <div class="mb-3">
+      <label class="form-label" for="name">Your name</label>
+      <input class="form-control" id="name" name="name" maxlength="100" value="{{ name }}" required autofocus autocomplete="name">
+    </div>
+    {% include "_new_password.html" %}
+    {% endif %}
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Accept</button></div>
+  </form>
+  {% else %}
+  <p>This invitation is not valid any more: it was already used, has expired, or the organization already has an administrator. Ask the platform owner for a new one.</p>
+  {% endif %}
+</div>
+{% endblock %}
