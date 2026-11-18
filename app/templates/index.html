@@ -1,0 +1,89 @@
+{% extends "layout.html" %}
+
+{% block title %}Attendance records{% endblock %}
+
+{% from "_macros.html" import status_badge %}
+
+{% block main %}
+<div class="list-card">
+  <div class="list-header">
+    <h3 class="mb-0">Attendance List</h3>
+    {% if attendees %}
+      <span class="badge rounded-pill count-badge">{{ attendees|length }}</span>
+    {% endif %}
+  </div>
+
+  <form class="filter-bar" method="get">
+    <div class="filter-field">
+      <label class="form-label mb-0" for="date">Date</label>
+      <input id="date" class="form-control" type="date" name="date" value="{{ date }}">
+    </div>
+    <div class="filter-buttons">
+      <button class="btn" type="submit">Show</button>
+      <a class="btn btn-outline" href="{{ url_for('reports.export_attendance', date=date) }}">Export CSV</a>
+    </div>
+  </form>
+
+  {% set late = attendees|selectattr("status", "equalto", "late")|list %}
+  <p class="day-summary">
+    {% if session_info and session_info.start %}
+      Session starts at <strong>{{ session_info.start.strftime("%I:%M %p") }}</strong>
+      ({{ session_info.grace }} min grace){% if session_info.note %} · {{ session_info.note }}{% endif %}.
+      {{ attendees|length }} present, {{ late|length }} late,
+      {{ missing|length }} {{ "not yet checked in" if is_today else "absent" }}.
+    {% elif schedule_configured %}
+      No session is scheduled on this day.
+    {% else %}
+      <a href="{{ url_for('schedule.schedule') }}">Set up a schedule</a> to see who is late or absent.
+    {% endif %}
+  </p>
+
+  {% if attendees %}
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th scope="col" class="text-center">#</th>
+            <th scope="col">Last Name</th>
+            <th scope="col">First Name</th>
+            <th scope="col">Phone Number</th>
+            <th scope="col">Time</th>
+            <th scope="col">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for attendee in attendees %}
+            <tr>
+              <th scope="row" class="text-center">{{ loop.index }}</th>
+              <td><a class="person-link" href="{{ url_for('people.person_detail', person_id=attendee.id) }}">{{ attendee.last_name }}</a></td>
+              <td>{{ attendee.first_name }}</td>
+              <td>{{ attendee.contact or '—' }}</td>
+              <td>{{ attendee.time|clock_time }}</td>
+              <td>{{ status_badge(attendee.status, attendee.minutes_late) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <p class="mb-1"><strong>No one has shown up yet</strong></p>
+      <small>Attendance for this date will appear here once someone is marked present.</small>
+    </div>
+  {% endif %}
+
+  {% if missing %}
+    <h4 class="section-title">{{ "Not checked in yet" if is_today else "Absent" }} <span class="badge rounded-pill count-badge">{{ missing|length }}</span></h4>
+    <ul class="missing-list">
+      {% for person in missing %}
+        <li><a class="person-link" href="{{ url_for('people.person_detail', person_id=person.id) }}">{{ person.last_name }} {{ person.first_name }}</a>{% if person.contact %} <span class="text-muted">· {{ person.contact }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+
+  <div class="list-actions">
+    <a class="btn" href="{{ url_for('kiosk.attendance_page') }}">Mark Attendance</a>
+    <a class="btn btn-outline" href="{{ url_for('reports.dashboard') }}">Dashboard</a>
+  </div>
+</div>
+{% endblock %}

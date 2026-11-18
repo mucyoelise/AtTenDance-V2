@@ -117,7 +117,7 @@ Use a production server and HTTPS so tablets, phones or other computers on the n
 ```bash
 source .venv/bin/activate
 python -m flask --app app make-cert            # self-signed certificate for localhost and this computer's LAN address
-TLS_CERT=certs/cert.pem TLS_KEY=certs/key.pem gunicorn -c gunicorn.conf.py app:app
+TLS_CERT=certs/cert.pem TLS_KEY=certs/key.pem gunicorn -c deploy/gunicorn.conf.py
 ```
 
 Then open `https://<this computer's address>:8001/attendance` on each kiosk device and accept the certificate warning once. `make-cert` prints the addresses it covers; add others with `--host name-or-ip`. Gunicorn loads `.env` itself, and turns on secure cookies when serving HTTPS.
@@ -158,6 +158,24 @@ python -m pytest
 ```
 
 The tests use a temporary database and do not need a camera.
+
+## Project structure
+
+```
+app/                 the application package; create_app() is in app/__init__.py
+  routes/            Flask blueprints: read the request, call services, render pages (no SQL)
+  services/          business rules: check-ins, people, accounts, reports, privacy, schedules
+  models/            all SQL, the database connection, schema.sql and migrations
+  security/          sign-in and roles, CSRF, security headers, password hashing, face-data encryption, TLS
+  recognition/       face detection, matching, liveness, enrolment and kiosk state (no Flask, no SQL)
+  templates/ static/ pages, styles and browser scripts
+  cli.py config.py   flask commands; settings read from the environment
+tests/               pytest suite
+deploy/              gunicorn.conf.py and the Caddyfile used by docker-compose.yml
+wsgi.py              Gunicorn entry point (wsgi:app)
+```
+
+See DESIGN.md, "Code layout", for the rules between these layers.
 
 ## Features
 

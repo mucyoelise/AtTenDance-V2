@@ -1,0 +1,42 @@
+{% extends "layout.html" %}
+
+{% block title %}Remove{% endblock %}
+
+{% block main %}
+<form class="form-card text-start" action="{{ url_for('people.remove') }}" method="post"
+      onsubmit="return confirm('Remove this person and all of their attendance history?')">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h3 class="form-title">Remove a person</h3>
+
+  {% if people %}
+    <div class="mb-3">
+      <label class="form-label" for="person_id">Person</label>
+      <select class="form-select" id="person_id" name="person_id" required>
+        <option value="" disabled {% if not selected %}selected{% endif %}>Choose a person…</option>
+        {% for person in people %}
+          <option value="{{ person.id }}" {% if person.id == selected %}selected{% endif %}>{{ person.first_name }} {{ person.last_name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="danger-box" role="alert">
+      <strong>This can't be undone.</strong>
+      Removing a person also permanently removes their attendance history.
+    </div>
+
+    <div class="form-actions">
+      <a class="btn btn-outline" href="{{ url_for('people.known') }}">Cancel</a>
+      <button class="btn btn-danger" type="submit">Remove</button>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <p class="mb-1"><strong>No one to remove</strong></p>
+      <small>Registered people will appear here.</small>
+    </div>
+
+    <div class="form-actions">
+      <a class="btn" href="{{ url_for('people.register') }}">Register</a>
+    </div>
+  {% endif %}
+</form>
+{% endblock %}

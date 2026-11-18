@@ -6,13 +6,18 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-import app as app_module
-import database
-import organizations
-import privacy
+from app.services import organizations
+from app.services import privacy
+from app import timezones
+from app.models import db as db_module
+from app.models import migrations
+from app.security import face_encryption
+from app.services import attendance as attendance_service
+from app.services import faces as faces_service
+from conftest import flask_app
 from conftest import add_org, add_person, csrf_from, default_gallery, fake_encoding, make_user, sign_in
 
-DEFAULT = database.DEFAULT_ORG_ID
+DEFAULT = db_module.DEFAULT_ORG_ID
 _open = []
 
 
@@ -35,8 +40,8 @@ def close_connections():
 def make_v4_db(path):
     """A version-4 database with one of everything, as V1-era installs have."""
     conn = connect(path)
-    conn.executescript(database._V4_SCHEMA)
-    enc = database.encode_face(fake_encoding(1))
+    conn.executescript(migrations._V4_SCHEMA)
+    enc = face_encryption.encode_face(fake_encoding(1))
     conn.executescript("""
         INSERT INTO people (id, first_name, last_name, contact, created_at)
             VALUES (3, 'Elise', 'Mucyo', '0781234567', '2026-01-05'), (8, 'Ana', 'Uwase', NULL, '2026-02-01');
@@ -64,7 +69,7 @@ def rows(conn, sql):
 def test_fresh_database_has_the_default_organization(tmp_path, monkeypatch):
     monkeypatch.setenv("DEFAULT_TIMEZONE", "Africa/Kigali")
     path = str(tmp_path / "new.db")
-    database.init_db(path)
+    migrations.init_db(path)
     conn = connect(path)
     assert rows(conn, "SELECT id, name, slug, status, timezone FROM organizations") == [
         (DEFAULT, "Default organization", "default", "active", "Africa/Kigali")]
@@ -75,11 +80,11 @@ def test_v4_database_moves_into_the_default_organization(tmp_path, monkeypatch):
     path = str(tmp_path / "v4.db")
     make_v4_db(path)
 
-    backup = database.init_db(path)
+    backup = migrations.init_db(path)
     assert backup and connect(backup).execute("PRAGMA user_version").fetchone()[0] == 4
 
     conn = connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == database.SCHEMA_VERSION
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == migrations.SCHEMA_VERSION
     assert rows(conn, "SELECT id, status, timezone FROM organizations") == [(DEFAULT, "active", "Africa/Kigali")]
     # Every record keeps its id and data, now filed under the Default organization.
     assert rows(conn, "SELECT id, org_id, first_name, contact, created_at FROM people ORDER BY id") == [
@@ -109,7 +114,7 @@ def test_upgraded_database_works_in_the_app(tmp_path, monkeypatch, client):
     path = str(tmp_path / "v4.db")
     make_v4_db(path)
     monkeypatch.setenv("ATTENDANCE_DB", path)
-    monkeypatch.setattr(database, "_db", None)
+    monkeypatch.setattr(db_module, "_db", None)
     make_user("admin@example.org", role="admin")
     sign_in(client, "admin@example.org")
     admin = client
@@ -124,7 +129,7 @@ def test_invalid_default_timezone_stops_the_upgrade(tmp_path, monkeypatch):
     path = str(tmp_path / "v4.db")
     make_v4_db(path)
     with pytest.raises(RuntimeError, match="DEFAULT_TIMEZONE"):
-        database.init_db(path)
+        migrations.init_db(path)
     conn = connect(path)
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
     assert "org_id" not in {r[1] for r in conn.execute("PRAGMA table_info(people)")}
@@ -133,7 +138,7 @@ def test_invalid_default_timezone_stops_the_upgrade(tmp_path, monkeypatch):
 def test_default_timezone_falls_back_to_the_server_zone(monkeypatch):
     monkeypatch.delenv("DEFAULT_TIMEZONE", raising=False)
     monkeypatch.setenv("TZ", "America/Lima")
-    assert database.default_timezone() == "America/Lima"
+    assert timezones.default_timezone() == "America/Lima"
 
 
 def test_database_refuses_attendance_filed_under_another_organization(db):
@@ -164,7 +169,7 @@ def test_unknown_time_zone_falls_back_to_utc(db):
 def test_check_in_uses_the_persons_organization_and_local_date(db):
     other = add_org(db, "Kiritimati", "kiritimati", timezone="Pacific/Kiritimati")
     pid = add_person(db, "Far", "East", None, org_id=other)
-    stored_time, already = app_module.record_attendance(pid)
+    stored_time, already = attendance_service.record_attendance(pid)
     local = datetime.now(ZoneInfo("Pacific/Kiritimati"))
     row = db.execute("SELECT org_id, date, time FROM attendance WHERE person_id = ?", pid)[0]
     assert already is False and row["org_id"] == other
@@ -174,7 +179,7 @@ def test_check_in_uses_the_persons_organization_and_local_date(db):
 
 def test_check_in_for_unknown_person_is_refused(db):
     with pytest.raises(LookupError):
-        app_module.record_attendance(12345)
+        attendance_service.record_attendance(12345)
     assert db.execute("SELECT COUNT(*) AS n FROM attendance")[0]["n"] == 0
 
 
@@ -197,9 +202,9 @@ def test_faces_are_only_matched_within_an_organization(db, other_org):
     add_person(db, "Ana", "Uwase", None, fake_encoding(1))
     assert default_gallery().match(fake_encoding(5)).status == "unknown"
     assert default_gallery().match(fake_encoding(1)).status == "known"
-    theirs = app_module.galleries.for_org(other_org["org"]).match(fake_encoding(5))
+    theirs = faces_service.galleries.for_org(other_org["org"]).match(fake_encoding(5))
     assert theirs.status == "known" and theirs.person_id == other_org["pid"]
-    assert app_module.galleries.for_org(other_org["org"]).match(fake_encoding(1)).status == "unknown"
+    assert faces_service.galleries.for_org(other_org["org"]).match(fake_encoding(1)).status == "unknown"
 
 
 def test_admin_lists_hide_other_organizations(admin, db, other_org):
@@ -244,15 +249,15 @@ def test_schedule_changes_stay_within_the_organization(admin, db, other_org):
 
 
 def test_reports_count_only_the_organizations_people(db, other_org):
-    import analytics
+    from app.services import analytics
     today = organizations.org_today(DEFAULT)
     pid = add_person(db, "Ana", "Uwase", None)
-    app_module.record_attendance(pid)
-    report = analytics.build_report(db, DEFAULT, today, today, today=today)
+    attendance_service.record_attendance(pid)
+    report = analytics.build_report(DEFAULT, today, today, today=today)
     assert [p.first_name for p in report.people] == ["Ana"]
-    overview = analytics.day_overview(db, DEFAULT, today, today)
+    overview = analytics.day_overview(DEFAULT, today, today)
     assert [r["first_name"] for r in overview["present"]] == ["Ana"]
-    assert analytics.load_schedule(db, DEFAULT).weekly == {}
+    assert analytics.load_schedule(DEFAULT).weekly == {}
 
 
 def test_privacy_page_and_audit_log_are_per_organization(admin, db, other_org):
@@ -273,7 +278,7 @@ def test_admin_events_are_recorded_for_the_organization(admin, db):
 
 
 def test_org_timezone_command(db):
-    runner = app_module.app.test_cli_runner()
+    runner = flask_app.test_cli_runner()
     shown = runner.invoke(args=["org-timezone"])
     assert shown.exit_code == 0 and shown.output.strip() == organizations.get_org(DEFAULT)["timezone"]
     bad = runner.invoke(args=["org-timezone", "Mars/Olympus"])

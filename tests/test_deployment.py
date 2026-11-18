@@ -7,9 +7,16 @@ import numpy as np
 import pytest
 from cryptography import x509
 
-import app as app_module
-import recognition
-import tls
+from app.security import tls
+from app import config as app_config
+from app.models import db as db_module
+from app.recognition import kiosk as kiosk_mod
+from app.recognition import pipeline as pipeline_mod
+from app.routes import kiosk as kiosk_routes
+from app.security import throttle
+from app.services import attendance as attendance_service
+from conftest import flask_app
+import app as app_package
 from conftest import add_person, csrf_from, fake_encoding
 
 
@@ -44,7 +51,7 @@ def test_browser_camera_is_the_default(client):
 
 
 def test_server_camera_mode_keeps_the_stream(client, monkeypatch):
-    monkeypatch.setattr(app_module, "CAMERA_SOURCE", "server")
+    monkeypatch.setattr(app_config, "CAMERA_SOURCE", "server")
     html = client.get("/attendance").get_data(as_text=True)
     assert "/video_feed/attendance" in html and 'class="camera-live"' not in html
 
@@ -63,12 +70,12 @@ def test_attendance_frame_without_faces(client):
 
 
 def test_attendance_frames_check_a_person_in(client, db, monkeypatch):
-    monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
+    monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
     pid = add_person(db, "Ana", "Uwase", None, fake_encoding(1))
-    monkeypatch.setattr(recognition, "detect_faces", lambda frame: (frame, [(20, 120, 120, 20)]))
-    monkeypatch.setattr(recognition, "encode_faces", lambda rgb, locs, jitters=1: [fake_encoding(1)])
+    monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, [(20, 120, 120, 20)]))
+    monkeypatch.setattr(pipeline_mod, "encode_faces", lambda rgb, locs, jitters=1: [fake_encoding(1)])
     token = camera_token(client)
-    for _ in range(recognition.CONFIRM_FRAMES):
+    for _ in range(kiosk_mod.CONFIRM_FRAMES):
         data = post_frame(client, token).get_json()
     assert data["faces"] == [{"box": [20, 120, 120, 20], "label": "Ana U. - checked in", "color": "#2e944b"}]
     assert data["status"]["state"] == "confirmed" and data["status"]["name"] == "Ana U."
@@ -88,14 +95,14 @@ def test_frame_rejections(client):
     assert post_frame(client, token, body=b"hello", content_type="text/plain").status_code == 415
     assert post_frame(client, token, body=b"not an image").status_code == 400
     assert post_frame(client, token, body=b"").status_code == 400
-    too_big = post_frame(client, token, body=b"\0" * (app_module.app.config["MAX_CONTENT_LENGTH"] + 1))
+    too_big = post_frame(client, token, body=b"\0" * (flask_app.config["MAX_CONTENT_LENGTH"] + 1))
     assert too_big.status_code == 413 and too_big.get_json()["error"] == "too_large"
 
 
 def test_one_frame_at_a_time_per_browser(client):
     token = camera_token(client)
     with client.session_transaction() as sess:
-        lock = app_module._frame_locks.get(sess["attendance_token"])
+        lock = kiosk_routes._frame_locks.get(sess["attendance_token"])
     with lock:
         response = post_frame(client, token)
     assert response.status_code == 429 and response.get_json()["error"] == "busy"
@@ -104,20 +111,20 @@ def test_one_frame_at_a_time_per_browser(client):
 
 def test_busy_server_asks_to_retry(client, monkeypatch):
     token = camera_token(client)
-    monkeypatch.setattr(app_module, "_analysis_slots", threading.BoundedSemaphore(1))
-    app_module._analysis_slots.acquire()
-    monkeypatch.setattr(app_module._analysis_slots, "acquire", lambda timeout=None: False)
+    monkeypatch.setattr(kiosk_routes, "_analysis_slots", threading.BoundedSemaphore(1))
+    kiosk_routes._analysis_slots.acquire()
+    monkeypatch.setattr(kiosk_routes._analysis_slots, "acquire", lambda timeout=None: False)
     assert post_frame(client, token).status_code == 503
 
 
 def test_register_frames_need_admin_and_report_progress(admin, monkeypatch):
-    anonymous = app_module.app.test_client()
+    anonymous = flask_app.test_client()
     assert post_frame(anonymous, camera_token(anonymous), kind="register").status_code == 401
 
     token = camera_token(admin, "/register")
     textured = np.random.default_rng(0).integers(60, 200, (300, 300, 3), dtype=np.uint8)
-    monkeypatch.setattr(recognition, "detect_faces", lambda frame: (frame, [(50, 250, 250, 50)]))
-    monkeypatch.setattr(recognition, "encode_faces", lambda rgb, locs, jitters=1: [fake_encoding(9)])
+    monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, [(50, 250, 250, 50)]))
+    monkeypatch.setattr(pipeline_mod, "encode_faces", lambda rgb, locs, jitters=1: [fake_encoding(9)])
     body = cv2.imencode(".png", textured)[1].tobytes()
     data = post_frame(admin, token, body=body, kind="register", content_type="image/png").get_json()
     assert data["faces"][0]["label"] == "Captured 1/5"
@@ -130,16 +137,16 @@ def test_health_check(client):
     response = client.get("/healthz")
     assert response.status_code == 200
     assert response.get_json()["status"] == "ok"
-    assert response.get_json()["version"] == app_module.APP_VERSION
+    assert response.get_json()["version"] == app_package.APP_VERSION
 
 
 # ---------------------------------------------------------------- V2 separation
 
-ROOT = os.path.dirname(os.path.abspath(app_module.__file__))
+ROOT = app_package.PROJECT_DIR
 
 
 def test_version_is_v2():
-    assert app_module.APP_VERSION.startswith("2.")
+    assert app_package.APP_VERSION.startswith("2.")
 
 
 def test_session_cookie_is_separate_from_v1(client):
@@ -154,7 +161,7 @@ def test_v2_ports_differ_from_v1():
     flaskenv = open(os.path.join(ROOT, ".flaskenv")).read()
     assert "FLASK_RUN_PORT=5001" in flaskenv
     os.environ.pop("BIND", None)
-    assert runpy.run_path(os.path.join(ROOT, "gunicorn.conf.py"))["bind"].endswith(":8001")
+    assert runpy.run_path(os.path.join(ROOT, "deploy", "gunicorn.conf.py"))["bind"].endswith(":8001")
     compose = open(os.path.join(ROOT, "docker-compose.yml")).read()
     assert "name: attendance-v2" in compose
     assert '"80:80"' not in compose and '"443:443"' not in compose
@@ -174,7 +181,7 @@ def test_security_headers(client):
 def test_proxy_headers_ignored_unless_trusted(client):
     client.post("/login", data={"password": "nope", "csrf_token": csrf_from(client)},
                 headers={"X-Forwarded-For": "203.0.113.9"})
-    assert "127.0.0.1" in app_module._login_failures and "203.0.113.9" not in app_module._login_failures
+    assert "127.0.0.1" in throttle._login_failures and "203.0.113.9" not in throttle._login_failures
 
 
 def test_trusted_proxy_passes_client_address():
@@ -189,7 +196,7 @@ def test_trusted_proxy_passes_client_address():
 
 def test_make_cert(tmp_path):
     out = tmp_path / "certs"
-    result = app_module.app.test_cli_runner().invoke(
+    result = flask_app.test_cli_runner().invoke(
         args=["make-cert", "--out", str(out), "--host", "kiosk.local", "--host", "10.0.0.5", "--days", "30"])
     assert result.exit_code == 0, result.output
     cert = x509.load_pem_x509_certificate((out / "cert.pem").read_bytes())
@@ -204,15 +211,13 @@ def test_local_addresses_exclude_loopback():
 
 
 def test_data_dir_controls_database_location(monkeypatch, tmp_path):
-    import database
-
     monkeypatch.delenv("ATTENDANCE_DB", raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    assert database.database_path() == str(tmp_path / "attendance.db")
+    assert db_module.database_path() == str(tmp_path / "attendance.db")
 
 
 def test_gunicorn_config_is_single_worker():
     import runpy
 
-    config = runpy.run_path(os.path.join(os.path.dirname(app_module.__file__), "gunicorn.conf.py"))
+    config = runpy.run_path(os.path.join(app_package.PROJECT_DIR, "deploy", "gunicorn.conf.py"))
     assert config["workers"] == 1 and config["worker_class"] == "gthread"

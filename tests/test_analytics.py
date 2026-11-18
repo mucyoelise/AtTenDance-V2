@@ -5,9 +5,9 @@ from datetime import date, time, timedelta
 
 import pytest
 
-import analytics as an
-import app as app_module
-import database
+from app.services import analytics as an
+from app.models import migrations
+from app.services import people as people_service
 from conftest import add_person, csrf_from, fake_encoding
 
 MON = date(2026, 11, 16)          # a Monday
@@ -130,7 +130,7 @@ def test_report_totals_daily_and_arrivals(db):
     check_in(db, b, MON, "08:20:00")
     check_in(db, a, MON + timedelta(days=1), "08:02:00")
 
-    report = an.build_report(db, 1, MON, MON + timedelta(days=2), today=MON + timedelta(days=2))
+    report = an.build_report(1, MON, MON + timedelta(days=2), today=MON + timedelta(days=2))
     assert [d["day"] for d in report.daily] == [MON, MON + timedelta(days=1), MON + timedelta(days=2)]
     assert [(d["present"], d["expected"], d["late"]) for d in report.daily] == [(2, 2, 1), (1, 2, 0), (0, 0, 0)]
     assert report.daily[2]["pending"] and report.daily[2]["rate"] is None
@@ -142,7 +142,7 @@ def test_report_totals_daily_and_arrivals(db):
 
 
 def test_report_end_is_capped_at_today(db):
-    report = an.build_report(db, 1, MON, MON + timedelta(days=30), today=MON)
+    report = an.build_report(1, MON, MON + timedelta(days=30), today=MON)
     assert report.end == MON
 
 
@@ -152,12 +152,12 @@ def test_day_overview_lists_absentees(db):
     b = add_person(db, "Bo", "Kamali", None, fake_encoding(2))
     db.execute("UPDATE people SET created_at = '2026-01-01'")
     check_in(db, a, MON, "08:30:00")
-    overview = an.day_overview(db, 1, MON, today=MON + timedelta(days=1))
+    overview = an.day_overview(1, MON, today=MON + timedelta(days=1))
     assert [(p["first_name"], p["status"], p["minutes_late"]) for p in overview["present"]] == [("Ana", "late", 30)]
     assert [(p["first_name"], p["status"]) for p in overview["missing"]] == [("Bo", "absent")]
-    today_view = an.day_overview(db, 1, MON, today=MON)
+    today_view = an.day_overview(1, MON, today=MON)
     assert today_view["missing"][0]["status"] == "pending"
-    weekend = an.day_overview(db, 1, MON + timedelta(days=5), today=MON + timedelta(days=6))
+    weekend = an.day_overview(1, MON + timedelta(days=5), today=MON + timedelta(days=6))
     assert weekend["session"] is None and weekend["missing"] == []
 
 
@@ -290,12 +290,12 @@ def test_new_pages_require_admin(client):
 def test_registration_sets_created_at(admin, db):
     admin.get("/register")
     with admin.session_transaction() as sess:
-        enrollment = app_module.enrollments.get(sess["enroll_token"])
+        enrollment = people_service.enrollments.get(sess["enroll_token"])
     import numpy as np
     base = fake_encoding(4)
     for i in range(3):
         enrollment.offer(1, encoding=base + np.eye(128)[i] * 0.1, now=i)
-    import privacy
+    from app.services import privacy
     admin.post("/register", data={"f_name": "A", "l_name": "B", "contact": "1", "consent": "yes",
                                   "consent_version": privacy.CONSENT_VERSION, "csrf_token": csrf_from(admin, "/known")})
     assert db.execute("SELECT created_at FROM people")[0]["created_at"][:10] == date.today().isoformat()
@@ -317,9 +317,9 @@ def test_v3_database_upgrade(tmp_path):
         PRAGMA user_version = 3;
     """)
     conn.close()
-    assert database.init_db(path)
+    assert migrations.init_db(path)
     conn = sqlite3.connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == database.SCHEMA_VERSION
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == migrations.SCHEMA_VERSION
     created = dict(conn.execute("SELECT id, created_at FROM people"))
     assert created[1] == "2021-12-07" and created[2] == "2026-11-11"
     assert created[3] == date.today().isoformat()

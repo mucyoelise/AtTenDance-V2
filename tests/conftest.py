@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 # Flask-Session picks its storage directory from the working directory when
-# app.py is imported, so move into a throwaway directory before importing it.
+# the app is created, so move into a throwaway directory first.
 _session_dir = tempfile.mkdtemp(prefix="attendance-test-")
 _original_cwd = os.getcwd()
 os.chdir(_session_dir)
@@ -17,9 +17,16 @@ for _name in ("FACE_ENCRYPTION_KEY", "LIVENESS_MODE", "LIVENESS_CAMERA_MIRRORED"
               "ATTENDANCE_RETENTION_DAYS", "AUDIT_RETENTION_DAYS"):
     os.environ.pop(_name, None)
 
-import app as app_module  # noqa: E402
-import database  # noqa: E402
+from app import create_app  # noqa: E402
+from app.models import db as db_module  # noqa: E402
+from app.routes import kiosk as kiosk_routes  # noqa: E402
+from app.security import passwords, throttle  # noqa: E402
+from app.security.face_encryption import encode_face  # noqa: E402
+from app.services import attendance as attendance_service  # noqa: E402
+from app.services import faces as faces_service  # noqa: E402
+from app.services import people as people_service  # noqa: E402
 
+flask_app = create_app()
 os.chdir(_original_cwd)
 
 PASSWORD = os.environ["ADMIN_PASSWORD"]
@@ -30,9 +37,8 @@ def fast_password_hashing(request, monkeypatch):
     """scrypt is slow on purpose; tests use a cheap hash unless marked real_hashing."""
     if "real_hashing" in request.keywords:
         return
-    import accounts
     from werkzeug.security import generate_password_hash
-    monkeypatch.setattr(accounts, "generate_password_hash",
+    monkeypatch.setattr(passwords, "generate_password_hash",
                         lambda password: generate_password_hash(password, "pbkdf2:sha256:1000"))
 
 
@@ -40,23 +46,24 @@ def fast_password_hashing(request, monkeypatch):
 def fresh_state(tmp_path, monkeypatch):
     """Give every test its own empty database and clean in-memory state."""
     monkeypatch.setenv("ATTENDANCE_DB", str(tmp_path / "attendance.db"))
-    monkeypatch.setattr(database, "_db", None)
-    app_module.galleries.clear()
-    app_module.kiosks.clear()
-    app_module.enrollments.clear()
-    app_module._login_failures.clear()
+    monkeypatch.setattr(db_module, "_db", None)
+    faces_service.galleries.clear()
+    attendance_service.kiosks.clear()
+    people_service.enrollments.clear()
+    kiosk_routes._frame_locks.clear()
+    throttle.reset()
     yield
 
 
 @pytest.fixture
 def db():
-    return database.get_db()
+    return db_module.get_db()
 
 
 @pytest.fixture
 def client():
-    app_module.app.config["TESTING"] = True
-    return app_module.app.test_client()
+    flask_app.config["TESTING"] = True
+    return flask_app.test_client()
 
 
 def csrf_from(client, path="/login"):
@@ -69,10 +76,10 @@ def csrf_from(client, path="/login"):
 ACCOUNT_PASSWORD = "a long test password"
 
 
-def make_user(email, name="Test User", role=None, org_id=database.DEFAULT_ORG_ID, owner=False,
+def make_user(email, name="Test User", role=None, org_id=db_module.DEFAULT_ORG_ID, owner=False,
               password=ACCOUNT_PASSWORD):
     """Create an account; with role, also a membership. Returns the user id."""
-    import accounts
+    from app.services import accounts
     user_id = accounts.create_user(email, name, password, owner=owner)
     if role:
         accounts.add_membership(user_id, org_id, role)
@@ -105,12 +112,12 @@ def fake_encoding(seed):
     return np.random.default_rng(seed).normal(0, 0.1, 128)
 
 
-def add_person(db, first, last, contact, *encodings, org_id=database.DEFAULT_ORG_ID):
+def add_person(db, first, last, contact, *encodings, org_id=db_module.DEFAULT_ORG_ID):
     person_id = db.execute("INSERT INTO people (org_id, first_name, last_name, contact) VALUES (?, ?, ?, ?)",
                            org_id, first, last, contact)
     for encoding in encodings:
         db.execute("INSERT INTO face_encodings (person_id, encoding, created_at) VALUES (?, ?, ?)",
-                   person_id, database.encode_face(encoding), "2026-11-18T08:00:00")
+                   person_id, encode_face(encoding), "2026-11-18T08:00:00")
     return person_id
 
 
@@ -121,4 +128,4 @@ def add_org(db, name, slug, timezone="UTC", status="active"):
 
 
 def default_gallery():
-    return app_module.galleries.for_org(database.DEFAULT_ORG_ID)
+    return faces_service.galleries.for_org(db_module.DEFAULT_ORG_ID)

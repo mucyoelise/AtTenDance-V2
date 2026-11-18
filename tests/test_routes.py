@@ -2,11 +2,15 @@ import dataclasses
 
 import numpy as np
 
-import app as app_module
-import database
-import liveness
-import privacy
-import recognition
+from app.recognition import liveness
+from app.services import privacy
+from app.recognition import gallery as gallery_mod
+from app.recognition import kiosk as kiosk_mod
+from app.routes import helpers
+from app.security import face_encryption
+from app.security import throttle
+from app.services import attendance as attendance_service
+from app.services import people as people_service
 from conftest import PASSWORD, add_org, add_person, csrf_from, default_gallery, fake_encoding
 
 
@@ -52,7 +56,7 @@ def test_login_handles_non_ascii_password(client):
 
 
 def test_login_locks_out_after_repeated_failures(client):
-    for _ in range(app_module.LOGIN_MAX_FAILURES):
+    for _ in range(throttle.LOGIN_MAX_FAILURES):
         client.post("/login", data={"password": "nope", "csrf_token": csrf_from(client)})
     response = client.post("/login", data={"password": PASSWORD, "csrf_token": csrf_from(client)})
     assert response.status_code == 429
@@ -141,7 +145,7 @@ def start_enrollment(admin, *encodings):
     admin.get("/register")
     with admin.session_transaction() as sess:
         token = sess["enroll_token"]
-    enrollment = app_module.enrollments.get(token)
+    enrollment = people_service.enrollments.get(token)
     for i, enc in enumerate(encodings):
         enrollment.offer(1, encoding=enc, existing=None, now=1000 + i)
     return enrollment
@@ -167,7 +171,7 @@ def test_register_stores_every_sample(admin, db):
     person = db.execute("SELECT id, contact FROM people")[0]
     assert person["contact"] == "0781234567"
     stored = db.execute("SELECT encoding FROM face_encodings WHERE person_id = ? ORDER BY id", person["id"])
-    assert [list(database.decode_face(r["encoding"])) for r in stored] == [list(s) for s in samples]
+    assert [list(face_encryption.decode_face(r["encoding"])) for r in stored] == [list(s) for s in samples]
     # The new person is recognised straight away (cache invalidated).
     assert default_gallery().match(samples[0]).person_id == person["id"]
 
@@ -175,7 +179,7 @@ def test_register_stores_every_sample(admin, db):
 def test_register_rejects_known_face(admin, db):
     enrollment = start_enrollment(admin)
     for i, enc in enumerate(distinct(3)):
-        enrollment.offer(1, encoding=enc, existing=recognition.Match("known", 9, "Ana U.", 0.1), now=i)
+        enrollment.offer(1, encoding=enc, existing=gallery_mod.Match("known", 9, "Ana U.", 0.1), now=i)
     assert "already registered as Ana U." in register_form(admin).get_data(as_text=True)
     assert not db.execute("SELECT id FROM people")
 
@@ -205,7 +209,7 @@ CLOSED_EYES = liveness.FaceSignals(ear=0.10, yaw=0.0)
 def kiosk_for(client):
     client.get("/attendance")
     with client.session_transaction() as sess:
-        return app_module.kiosks.get(sess["attendance_token"])
+        return attendance_service.kiosks.get(sess["attendance_token"])
 
 
 def test_kiosk_check_in_flow(client, db):
@@ -214,14 +218,14 @@ def test_kiosk_check_in_flow(client, db):
     assert client.get("/attendance/status").get_json() == {"state": "idle", "done": False}
     match = default_gallery().match(fake_encoding(1))
     assert match.status == "known" and match.name == "Elise M."
-    for _ in range(recognition.CONFIRM_FRAMES):
-        kiosk.observe([recognition.FaceObservation(None, match, OPEN_EYES)])
+    for _ in range(kiosk_mod.CONFIRM_FRAMES):
+        kiosk.observe([kiosk_mod.FaceObservation(None, match, OPEN_EYES)])
     status = client.get("/attendance/status").get_json()
     assert status["prompt"] == liveness.PROMPTS[liveness.BLINK]
     assert status["done"] is False, "Done stays disabled until the liveness check passes"
     assert not db.execute("SELECT id FROM attendance"), "nothing is recorded before the blink"
     for signals in (OPEN_EYES, CLOSED_EYES, OPEN_EYES):
-        kiosk.observe([recognition.FaceObservation(None, match, signals)])
+        kiosk.observe([kiosk_mod.FaceObservation(None, match, signals)])
     status = client.get("/attendance/status").get_json()
     assert status["state"] == "confirmed" and status["name"] == "Elise M." and status["already"] is False
     assert status["done"] is True
@@ -233,12 +237,12 @@ def test_kiosk_check_in_flow(client, db):
 
 
 def test_kiosk_without_liveness(client, db, monkeypatch):
-    monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
+    monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
     add_person(db, "Elise", "Mucyo", None, fake_encoding(1))
     kiosk = kiosk_for(client)
     match = default_gallery().match(fake_encoding(1))
-    for _ in range(recognition.CONFIRM_FRAMES):
-        kiosk.observe([recognition.FaceObservation(None, match)])
+    for _ in range(kiosk_mod.CONFIRM_FRAMES):
+        kiosk.observe([kiosk_mod.FaceObservation(None, match)])
     assert client.get("/attendance/status").get_json()["state"] == "confirmed"
 
 
@@ -248,12 +252,12 @@ def press_done(client, **kwargs):
 
 def check_in_without_liveness(client, db, monkeypatch, seed=1):
     """Recognise one registered person at this browser's kiosk. Returns (person_id, kiosk)."""
-    monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
+    monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
     pid = add_person(db, "Elise", "Mucyo", None, fake_encoding(seed))
     kiosk = kiosk_for(client)
     match = default_gallery().match(fake_encoding(seed))
-    for _ in range(recognition.CONFIRM_FRAMES):
-        kiosk.observe([recognition.FaceObservation(None, match)])
+    for _ in range(kiosk_mod.CONFIRM_FRAMES):
+        kiosk.observe([kiosk_mod.FaceObservation(None, match)])
     return pid, kiosk
 
 
@@ -277,7 +281,7 @@ def test_done_button_starts_disabled(client):
 
 
 def test_done_status_follows_first_time_check_in(client, db, monkeypatch):
-    monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
+    monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
     kiosk_for(client)
     assert client.get("/attendance/status").get_json()["done"] is False
     check_in_without_liveness(client, db, monkeypatch)
@@ -290,7 +294,7 @@ def test_done_confirms_and_ends_the_kiosk_session(client, db, monkeypatch):
     response = press_done(client)
     assert response.status_code == 302 and response.headers["Location"].endswith("/")
     assert attendance_token(client) is None
-    assert app_module.kiosks.get(token, create=False) is None
+    assert attendance_service.kiosks.get(token, create=False) is None
     assert "received, Elise M." in client.get("/").get_data(as_text=True)
 
 
@@ -300,8 +304,8 @@ def test_done_is_disabled_and_rejected_when_already_checked_in(client, db, monke
     # Same person again later today, on a fresh kiosk page.
     kiosk = kiosk_for(client)
     match = default_gallery().match(fake_encoding(1))
-    for _ in range(recognition.CONFIRM_FRAMES):
-        kiosk.observe([recognition.FaceObservation(None, match)])
+    for _ in range(kiosk_mod.CONFIRM_FRAMES):
+        kiosk.observe([kiosk_mod.FaceObservation(None, match)])
     status = client.get("/attendance/status").get_json()
     assert status["already"] is True and status["done"] is False
     token = attendance_token(client)
@@ -315,7 +319,7 @@ def test_done_is_disabled_and_rejected_when_already_checked_in(client, db, monke
 
 def test_done_rejected_after_confirmation_window(client, db, monkeypatch):
     _, kiosk = check_in_without_liveness(client, db, monkeypatch)
-    late = app_module.DONE_CONFIRMATION_SECONDS + 1
+    late = attendance_service.DONE_CONFIRMATION_SECONDS + 1
     kiosk.confirmation = dataclasses.replace(kiosk.confirmation, at=kiosk.confirmation.at - late)
     assert client.get("/attendance/status").get_json()["done"] is False
     assert press_done(client).headers["Location"].endswith("/attendance")
@@ -355,9 +359,9 @@ def test_done_get_reopens_the_kiosk_without_consuming_it(client, db, monkeypatch
 
 def test_record_attendance_is_once_per_day(db):
     pid = add_person(db, "A", "B", None, fake_encoding(1))
-    first_time, already = app_module.record_attendance(pid)
+    first_time, already = attendance_service.record_attendance(pid)
     assert already is False
-    assert app_module.record_attendance(pid) == (first_time, True)
+    assert attendance_service.record_attendance(pid) == (first_time, True)
     assert len(db.execute("SELECT id FROM attendance")) == 1
 
 
@@ -375,5 +379,5 @@ def test_edit_and_remove_refresh_the_gallery(admin, db):
 # ---------------------------------------------------------------- template filter
 
 def test_clock_time_filter():
-    assert app_module.clock_time("16:13:00") == "04:13 PM"
-    assert app_module.clock_time("odd") == "odd"
+    assert helpers.clock_time("16:13:00") == "04:13 PM"
+    assert helpers.clock_time("odd") == "odd"

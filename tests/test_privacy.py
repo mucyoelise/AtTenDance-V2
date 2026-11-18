@@ -6,9 +6,16 @@ import numpy as np
 import pytest
 from cryptography.fernet import Fernet
 
-import app as app_module
-import database
-import privacy
+from app.models import audit as audit_model
+from app.services import privacy
+from app.models import db as db_module
+from app.models import migrations
+from app.security import face_encryption
+from app.security import throttle
+from app.services import attendance as attendance_service
+from app.services import people as people_service
+from conftest import flask_app
+import app as app_package
 from conftest import PASSWORD, add_person, csrf_from, default_gallery, fake_encoding
 
 
@@ -27,49 +34,49 @@ def actions(db):
 
 def test_encrypted_round_trip(key):
     enc = fake_encoding(1)
-    blob = database.encode_face(enc)
-    assert database.is_encrypted(blob) and enc.tobytes() not in blob
-    np.testing.assert_array_equal(database.decode_face(blob), enc)
-    assert not database.is_encrypted(database.encode_face(enc, encrypt=False))
+    blob = face_encryption.encode_face(enc)
+    assert face_encryption.is_encrypted(blob) and enc.tobytes() not in blob
+    np.testing.assert_array_equal(face_encryption.decode_face(blob), enc)
+    assert not face_encryption.is_encrypted(face_encryption.encode_face(enc, encrypt=False))
 
 
 def test_plain_encodings_still_readable_with_a_key(key):
     enc = fake_encoding(2)
-    np.testing.assert_array_equal(database.decode_face(enc.tobytes()), enc)
+    np.testing.assert_array_equal(face_encryption.decode_face(enc.tobytes()), enc)
 
 
 def test_missing_or_wrong_key_is_reported(key, monkeypatch):
-    blob = database.encode_face(fake_encoding(3))
+    blob = face_encryption.encode_face(fake_encoding(3))
     monkeypatch.delenv("FACE_ENCRYPTION_KEY")
-    with pytest.raises(database.EncryptionKeyError, match="not set"):
-        database.decode_face(blob)
+    with pytest.raises(face_encryption.EncryptionKeyError, match="not set"):
+        face_encryption.decode_face(blob)
     monkeypatch.setenv("FACE_ENCRYPTION_KEY", Fernet.generate_key().decode())
-    with pytest.raises(database.EncryptionKeyError, match="cannot be decrypted"):
-        database.decode_face(blob)
+    with pytest.raises(face_encryption.EncryptionKeyError, match="cannot be decrypted"):
+        face_encryption.decode_face(blob)
     monkeypatch.setenv("FACE_ENCRYPTION_KEY", "not-a-key")
-    with pytest.raises(database.EncryptionKeyError, match="not a valid key"):
-        database.encode_face(fake_encoding(3))
+    with pytest.raises(face_encryption.EncryptionKeyError, match="not a valid key"):
+        face_encryption.encode_face(fake_encoding(3))
 
 
 def test_startup_refuses_encrypted_data_without_key(key, monkeypatch):
-    add_person(database.get_db(), "A", "B", None, fake_encoding(4))  # encrypted, key set
+    add_person(db_module.get_db(), "A", "B", None, fake_encoding(4))  # encrypted, key set
     monkeypatch.delenv("FACE_ENCRYPTION_KEY")
-    monkeypatch.setattr(database, "_db", None)
-    with pytest.raises(database.EncryptionKeyError):
-        database.get_db()
+    monkeypatch.setattr(db_module, "_db", None)
+    with pytest.raises(face_encryption.EncryptionKeyError):
+        db_module.get_db()
 
 
 def test_faces_cli_encrypts_and_decrypts(db, monkeypatch):
     enc = fake_encoding(5)
     add_person(db, "A", "B", None, enc)
-    runner = app_module.app.test_cli_runner()
+    runner = flask_app.test_cli_runner()
     assert "Set FACE_ENCRYPTION_KEY first" in runner.invoke(args=["faces", "encrypt"]).output
 
     key = runner.invoke(args=["faces", "generate-key"]).output.strip()
     monkeypatch.setenv("FACE_ENCRYPTION_KEY", key)
     assert "Encrypted 1 face" in runner.invoke(args=["faces", "encrypt"]).output
     blob = db.execute("SELECT encoding FROM face_encodings")[0]["encoding"]
-    assert database.is_encrypted(blob)
+    assert face_encryption.is_encrypted(blob)
     assert "1 of 1 face encodings are encrypted" in runner.invoke(args=["faces", "status"]).output
     assert default_gallery().match(enc).status == "known"
 
@@ -83,7 +90,7 @@ def test_faces_cli_encrypts_and_decrypts(db, monkeypatch):
 def test_registration_records_consent_and_audit(admin, db):
     admin.get("/register")
     with admin.session_transaction() as sess:
-        enrollment = app_module.enrollments.get(sess["enroll_token"])
+        enrollment = people_service.enrollments.get(sess["enroll_token"])
     base = fake_encoding(6)
     for i in range(3):
         enrollment.offer(1, encoding=base + np.eye(128)[i] * 0.1, now=i)
@@ -131,14 +138,14 @@ def test_admin_actions_are_audited(client, db):
 
 
 def test_lockout_is_audited_once(client, db):
-    for _ in range(app_module.LOGIN_MAX_FAILURES + 2):
+    for _ in range(throttle.LOGIN_MAX_FAILURES + 2):
         client.post("/login", data={"password": "nope", "csrf_token": csrf_from(client)})
     assert actions(db).count("login_locked") == 1
-    assert actions(db).count("login_failed") == app_module.LOGIN_MAX_FAILURES
+    assert actions(db).count("login_failed") == throttle.LOGIN_MAX_FAILURES
 
 
 def test_failed_liveness_is_audited(db):
-    app_module.liveness_failed(42)
+    attendance_service.liveness_failed(42)
     entry = privacy.audit_entries(1, "liveness_failed")[0]
     assert entry["person_id"] == 42 and entry["actor"] == "kiosk"
 
@@ -163,7 +170,7 @@ def test_audit_failure_never_breaks_the_request(monkeypatch, db):
     def broken():
         raise RuntimeError("database is locked")
 
-    monkeypatch.setattr(privacy, "get_db", broken)
+    monkeypatch.setattr(audit_model, "get_db", broken)
     privacy.audit("login", "admin")  # logs, does not raise
 
 
@@ -210,13 +217,13 @@ def test_default_policy_keeps_attendance(db, monkeypatch):
 
 
 def test_purge_cli(db):
-    output = app_module.app.test_cli_runner().invoke(args=["purge-expired"]).output
+    output = flask_app.test_cli_runner().invoke(args=["purge-expired"]).output
     assert "Deleted 0 attendance and 0 audit records" in output
 
 
 def test_purge_runs_once_a_day_on_requests(client, monkeypatch):
     calls = []
-    monkeypatch.setattr(app_module, "_last_purge", None)
+    monkeypatch.setattr(app_package, "_last_purge", None)
     monkeypatch.setattr(privacy, "purge_expired", lambda today=None: calls.append(today) or {})
     client.get("/")
     client.get("/")
@@ -238,9 +245,9 @@ def test_v2_database_gains_privacy_tables(tmp_path):
         PRAGMA user_version = 2;
     """)
     conn.close()
-    assert database.init_db(path)
+    assert migrations.init_db(path)
     conn = sqlite3.connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == database.SCHEMA_VERSION
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == migrations.SCHEMA_VERSION
     tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"consents", "audit_log"} <= tables
     assert conn.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 1
