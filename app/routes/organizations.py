@@ -72,6 +72,16 @@ def settings():
             orgs.disable_invite_code(org_id)
             log_event("invite_code_disabled")
             flash("Invite code turned off. Nobody can join until you create a new one.")
+        elif action == "timezone":
+            zone = request.form.get("timezone", "")
+            try:
+                previous = orgs.set_timezone(org_id, zone)
+            except ValueError as error:
+                flash(str(error), "danger")
+            else:
+                if previous != zone:
+                    log_event("org_timezone_changed", **{"from": previous, "to": zone})
+                flash(f"Time zone set to {zone}. Check-in dates and times now use it.")
         elif action in {"approval_on", "approval_off"}:
             required = action == "approval_on"
             members.set_join_approval(org_id, required)
@@ -80,4 +90,5 @@ def settings():
                   else "New members can use the organization as soon as they join.")
         return redirect(url_for("organizations.settings"))
     org = orgs.get_org(org_id)
-    return render_template("organization.html", org=org, invite_code=orgs.format_invite_code(org["invite_code"]))
+    return render_template("organization.html", org=org, invite_code=orgs.format_invite_code(org["invite_code"]),
+                           zones=timezones.choices())

@@ -92,18 +92,21 @@ def audit(action, actor, person_id=None, details=None, ip=None, org_id=None, use
         log.exception("Could not write audit event %s", action)
 
 
-def audit_entries(org_id, action=None, limit=200):
-    """Recent events for one organization, plus platform-wide events.
-
-    Platform-wide events (org_id NULL) are shown while every admin manages the
-    Default organization; once organization admins exist they move to the
-    platform owner's view.
-    """
-    rows = audit_model.entries(org_id, action, limit)
+def _labelled(rows):
     for row in rows:
         row["label"] = AUDIT_ACTIONS.get(row["action"], row["action"])
         row["details"] = json.loads(row["details"]) if row["details"] else {}
     return rows
+
+
+def audit_entries(org_id, action=None, limit=200):
+    """Recent events of one organization, for its admins' privacy page."""
+    return _labelled(audit_model.entries(org_id, action, limit))
+
+
+def platform_audit_entries(action=None, limit=200):
+    """Recent platform-wide events (no organization), for the platform owner."""
+    return _labelled(audit_model.platform_entries(action, limit))
 
 
 # ---------------------------------------------------------------- retention

@@ -1,4 +1,4 @@
--- AtTenDance schema, version 8 (tracked in PRAGMA user_version).
+-- AtTenDance schema, version 9 (tracked in PRAGMA user_version).
 -- Apply with `flask --app app init-db`. The app also applies it on startup.
 
 -- Each organization keeps its own people, schedule and attendance. Anyone
@@ -167,6 +167,10 @@ CREATE TABLE IF NOT EXISTS schedule (
     -- HH:MM, 24-hour.
     start_time TEXT NOT NULL,
     grace_minutes INTEGER NOT NULL DEFAULT 5 CHECK (grace_minutes >= 0),
+    -- The check-in window, HH:MM: check-in opens at opens_time and its
+    -- deadline is closes_time. NULL means no limit on that side.
+    opens_time TEXT,
+    closes_time TEXT,
     PRIMARY KEY (org_id, weekday)
 );
 
@@ -179,5 +183,8 @@ CREATE TABLE IF NOT EXISTS schedule_exceptions (
     start_time TEXT,
     grace_minutes INTEGER CHECK (grace_minutes IS NULL OR grace_minutes >= 0),
     note TEXT,
+    -- The check-in window for that day, as in schedule.
+    opens_time TEXT,
+    closes_time TEXT,
     PRIMARY KEY (org_id, date)
 );

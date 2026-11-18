@@ -3,6 +3,7 @@ from flask import Blueprint, flash, g, redirect, render_template, request, url_f
 
 from app.security.auth import log_event, platform_owner_required
 from app.services import organizations as orgs
+from app.services import privacy
 
 bp = Blueprint("platform", __name__)
 
@@ -15,6 +16,18 @@ DECISIONS = {"approve": "organization_approved", "reject": "organization_rejecte
 @platform_owner_required
 def platform_home():
     return render_template("platform.html", orgs=orgs.organizations_overview(), requests=orgs.pending_requests())
+
+
+@bp.route("/platform/audit")
+@platform_owner_required
+def platform_audit():
+    """Platform-wide events: sign-ins that matched no organization, the owner's own
+    actions, face-data encryption and retention clean-ups."""
+    action = request.args.get("action") or None
+    if action not in privacy.AUDIT_ACTIONS:
+        action = None
+    return render_template("platform_audit.html", entries=privacy.platform_audit_entries(action),
+                           actions=privacy.AUDIT_ACTIONS, selected_action=action)
 
 
 @bp.route("/platform/organizations/<int:org_id>/<decision>", methods=["POST"])

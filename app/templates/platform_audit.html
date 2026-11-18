@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block title %}Platform audit log{% endblock %}
+{% block main %}
+<div class="list-card text-start">
+  <h3 class="mb-2">Platform audit log</h3>
+  <p class="mb-0">Events that belong to no single organization: sign-in attempts that matched no organization, your own account, face-data encryption and retention clean-ups. Each organization's own events are on its administrators' Privacy page.</p>
+</div>
+{% include "_audit_log.html" %}
+{% endblock %}

@@ -289,8 +289,8 @@ def test_create_owner_and_admin_commands(db):
     assert "at least 12" in run("create-admin", "--email", "x@example.org", "--name", "X",
                                 "--password", "short").output
     assert accounts.find_user("x@example.org") is None, "a failed command leaves no half-made account"
-    assert [e["action"] for e in privacy.audit_entries(DEFAULT) if e["actor"] == "cli"][:2] == [
-        "admin_created", "owner_created"]
+    assert [e["action"] for e in privacy.audit_entries(DEFAULT) if e["actor"] == "cli"] == ["admin_created"]
+    assert [e["action"] for e in privacy.platform_audit_entries() if e["actor"] == "cli"] == ["owner_created"]
 
 
 def test_create_owner_prompts_for_a_hidden_password(db):

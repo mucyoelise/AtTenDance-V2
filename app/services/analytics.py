@@ -47,12 +47,28 @@ class Session:
     start: time | None      # None: counted day without a start time
     grace: int = DEFAULT_GRACE_MINUTES
     note: str | None = None
+    opens: time | None = None    # check-in opens; None: no limit
+    closes: time | None = None   # check-in deadline; None: no limit
+
+    @property
+    def has_window(self):
+        return self.opens is not None or self.closes is not None
+
+    def window_state(self, now):
+        """'upcoming', 'open' or 'closed' for a time of day on this session's day."""
+        if self.opens and now < self.opens:
+            return "upcoming"
+        if self.closes and now >= self.closes:
+            return "closed"
+        return "open"
 
 
 @dataclass(frozen=True)
 class Schedule:
-    weekly: dict = field(default_factory=dict)       # weekday -> (time, grace)
-    exceptions: dict = field(default_factory=dict)   # date -> (time | None, grace | None, note)
+    # weekday -> (start, grace[, opens, closes])
+    weekly: dict = field(default_factory=dict)
+    # date -> (start | None, grace | None, note[, opens, closes])
+    exceptions: dict = field(default_factory=dict)
 
     @property
     def configured(self):
@@ -76,9 +92,11 @@ def to_date(value):
 
 
 def load_schedule(org_id):
-    weekly = {row["weekday"]: (parse_time(row["start_time"]), row["grace_minutes"])
+    weekly = {row["weekday"]: (parse_time(row["start_time"]), row["grace_minutes"],
+                               parse_time(row["opens_time"]), parse_time(row["closes_time"]))
               for row in schedule_model.weekly(org_id)}
-    exceptions = {to_date(row["date"]): (parse_time(row["start_time"]), row["grace_minutes"], row["note"])
+    exceptions = {to_date(row["date"]): (parse_time(row["start_time"]), row["grace_minutes"], row["note"],
+                                         parse_time(row["opens_time"]), parse_time(row["closes_time"]))
                   for row in schedule_model.exceptions(org_id)}
     return Schedule(weekly, exceptions)
 
@@ -92,12 +110,16 @@ def session_days(schedule, start, end, attendance_days=()):
     while day <= end:
         weekly = schedule.weekly.get(day.weekday())
         if day in schedule.exceptions:
-            exc_start, exc_grace, note = schedule.exceptions[day]
+            exc_start, exc_grace, note, *window = schedule.exceptions[day]
             if exc_start is not None:
                 grace = exc_grace if exc_grace is not None else (weekly[1] if weekly else DEFAULT_GRACE_MINUTES)
-                sessions[day] = Session(day, exc_start, grace, note)
+                # An exception's window is its own: none set means no limit that day.
+                opens, closes = (window + [None, None])[:2]
+                sessions[day] = Session(day, exc_start, grace, note, opens, closes)
         elif weekly:
-            sessions[day] = Session(day, weekly[0], weekly[1])
+            start, grace, *window = weekly
+            opens, closes = (window + [None, None])[:2]
+            sessions[day] = Session(day, start, grace, None, opens, closes)
         day += timedelta(days=1)
     return sessions
 

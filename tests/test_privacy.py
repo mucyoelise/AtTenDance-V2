@@ -134,7 +134,7 @@ def test_admin_actions_are_audited(client, db):
     updated = privacy.audit_entries(1, "person_updated")[0]
     assert updated["details"] == {"fields": ["contact"]} and updated["ip"] == "127.0.0.1"
     assert privacy.audit_entries(1, "person_removed")[0]["details"] == {"name": "Ana U."}
-    assert privacy.audit_entries(1, "login_failed")[0]["actor"] == "public"
+    assert privacy.platform_audit_entries("login_failed")[0]["actor"] == "public"
 
 
 def test_lockout_is_audited_once(client, db):
@@ -145,9 +145,12 @@ def test_lockout_is_audited_once(client, db):
 
 
 def test_failed_liveness_is_audited(db):
-    attendance_service.liveness_failed(42)
+    pid = add_person(db, "A", "B", None)
+    attendance_service.liveness_failed(pid)
     entry = privacy.audit_entries(1, "liveness_failed")[0]
-    assert entry["person_id"] == 42 and entry["actor"] == "kiosk"
+    assert entry["person_id"] == pid and entry["actor"] == "kiosk"
+    attendance_service.liveness_failed(424242)  # no such person: platform-wide
+    assert privacy.platform_audit_entries("liveness_failed")[0]["person_id"] == 424242
 
 
 def test_privacy_page(admin, db, key):
@@ -202,10 +205,10 @@ def test_purge_expired(db, monkeypatch):
 
     assert privacy.purge_expired(today) == {"attendance": 1, "audit": 1}
     assert [r["date"] for r in db.execute("SELECT date FROM attendance ORDER BY date")] == ["2026-10-19", "2026-11-17"]
-    purge = privacy.audit_entries(1, "retention_purge")[0]
+    purge = privacy.platform_audit_entries("retention_purge")[0]
     assert purge["details"]["attendance_deleted"] == 1
     assert privacy.purge_expired(today) == {"attendance": 0, "audit": 0}
-    assert len(privacy.audit_entries(1, "retention_purge")) == 1, "nothing deleted, nothing logged"
+    assert len(privacy.platform_audit_entries("retention_purge")) == 1, "nothing deleted, nothing logged"
 
 
 def test_default_policy_keeps_attendance(db, monkeypatch):

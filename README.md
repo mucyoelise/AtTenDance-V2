@@ -88,7 +88,7 @@ python -m flask --app app run
 People sign in with an email and password. There are three roles:
 
 - the **platform owner** manages the platform and its organizations. This account is created only from the command line, never through a web page.
-- an organization's **administrators** manage its people, schedule, attendance and privacy settings.
+- an organization's **administrators** manage its people, members, schedule and check-in windows, time zone, attendance and privacy settings. Their Privacy page shows only their organization's events.
 - **members** belong to an organization. They join with its invite code and register their own face; signed-in check-in during the organization's time window arrives in a later update.
 
 **New organizations.** Anyone can open **Register your organization** (`/organizations/new`) on the landing or login page, create an account and ask for an organization. The request waits for the platform owner, who approves or declines it on the **Organizations** page (`/platform`), and can later suspend or reactivate an organization. On approval the person who asked becomes the organization's administrator, and the organization gets:
@@ -98,7 +98,7 @@ People sign in with an email and password. There are three roles:
 
 **Members.** Employees or students open **Join with an invite code** (`/join`), enter the code and create their account. They always join as members: an invite code never gives administrator access. By default an administrator approves each new member on the **Members** page; the Organization page can let members in without approval. Once approved, a member registers their own face from their account page (with consent). On the Members page administrators can also reset a member's face so they can register again, or remove a member: their face data is deleted and their attendance history stays in Known People. After 5 invalid invite codes from one address, joining is locked for 15 minutes.
 
-Sign-ups are limited to 5 new accounts per address per hour.
+Sign-ups are limited to 5 new accounts per address per hour. The platform owner's **Audit log** page (`/platform/audit`) shows events that belong to no single organization: sign-in attempts that matched no organization's account, the owner's own account, face-data encryption and retention clean-ups.
 
 Create the platform owner and the Default organization's administrators from the project folder (each command asks for the password without showing it):
 
@@ -189,7 +189,7 @@ See DESIGN.md, "Code layout", for the rules between these layers.
 ## Features
 
 - Public visitors can mark attendance for already registered people. Only an organization's administrators can open its attendance history, contact details, registration, editing, deletion and CSV export, and only for their own organization. Roles are checked against the database on every request, so a removed account or role stops working immediately.
-- **Schedule.** On the Schedule page, set a start time and grace period for each weekday with a session, and add exceptions for holidays or one-off start times. Check-ins later than the start time plus the grace period are late; registered people without a check-in on a session day are absent from the day they were registered. Until a schedule is set, days on which anyone checked in count as session days and nobody is marked late.
+- **Schedule.** On the Schedule page, set a start time and grace period for each weekday with a session, and add exceptions for holidays or one-off start times. Each day and exception can also have a **check-in window**: when check-in opens and its deadline (check-in opens ≤ start time < deadline; empty means no limit). The window is shown on the attendance page; member check-in will only be possible inside it (next update). Times use the organization's time zone, which administrators change on the Organization page. Check-ins later than the start time plus the grace period are late; registered people without a check-in on a session day are absent from the day they were registered. Until a schedule is set, days on which anyone checked in count as session days and nobody is marked late.
 - **Dashboard.** Attendance rate, late arrivals, average lateness and people at risk (attendance below 75%, or 3 or more absences in a row) for the last 7, 30 or 90 days or a custom range; a daily attendance-rate chart and an arrival-time chart, each with a table view; and a per-person summary, exportable as CSV.
 - Attendance can be filtered by day. The attendance list shows each attendee's last name, first name, phone number, check-in time and status (on time, or late by how many minutes), followed by everyone absent that day.
 - CSV exports include first name, last name, phone number, date, time, status and minutes late for the selected day. Values that a spreadsheet would treat as a formula are prefixed with an apostrophe.
