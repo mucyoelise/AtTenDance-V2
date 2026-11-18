@@ -175,6 +175,9 @@ def get_db():
             init_db()
             db = Database(database_path())
             check_face_encryption(db)
+            from app.security.secrets_box import check as check_secrets  # imports nothing from models
+
+            check_secrets(db)
             _db = db
         return _db
 

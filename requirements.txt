@@ -4,11 +4,16 @@ Flask==3.1.3
 gunicorn==25.3.0
 Flask-Session==0.8.0
 python-dotenv==1.2.4
-cryptography==48.0.1
+cryptography==50.0.2
+# Authenticator-app (TOTP) codes and their QR code for MFA.
+pyotp==2.10.0
+segno==1.6.6
 numpy==2.5.4
 opencv-python-headless==5.0.0.93
 dlib==20.0.1
 face-recognition==1.3.0
 face_recognition_models @ git+https://github.com/ageitgey/face_recognition_models@e67de717267507d1e9246de95692eb8be736ab61
-# face_recognition_models imports pkg_resources, which setuptools 81+ removes.
+# face_recognition_models imports pkg_resources, which setuptools 81+ removes. Known advisories in
+# setuptools 80 (sdist MANIFEST handling, Windows legacy wheel install) do not affect running the app,
+# which only imports pkg_resources; revisit when face_recognition_models drops it.
 setuptools<81

@@ -18,7 +18,7 @@ from app.models.db import DEFAULT_ORG_ID
 from app.security import sessions as sessions_mod
 from app.services import accounts, mailer, privacy, tokens
 from app.services import organizations as orgs
-from conftest import ACCOUNT_PASSWORD, csrf_from, flask_app, make_user, sign_in
+from conftest import mfa_code, ACCOUNT_PASSWORD, csrf_from, flask_app, make_user, sign_in
 
 PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -361,7 +361,8 @@ def test_sensitive_actions_need_a_recent_password_check(owner, db):
                                                                 "password": "not my password"})
     assert "That password was not correct." in wrong.get_data(as_text=True)
     ok = owner.post("/account/confirm?next=/platform", data={"csrf_token": csrf_from(owner, "/account"),
-                                                             "password": ACCOUNT_PASSWORD})
+                                                             "password": ACCOUNT_PASSWORD,
+                                                             "code": mfa_code("owner@example.org")})
     assert ok.headers["Location"].endswith("/platform")
     owner.post(f"/platform/organizations/{org_id}/approve", data={"csrf_token": csrf_from(owner, "/platform")})
     assert orgs.get_org(org_id)["status"] == "active"
@@ -379,7 +380,8 @@ def test_admin_actions_need_a_recent_password_check(admin, path, data):
 
 def test_confirm_page_never_sends_people_off_site(owner):
     response = owner.post("/account/confirm?next=//evil.example", data={"csrf_token": csrf_from(owner, "/account"),
-                                                                       "password": ACCOUNT_PASSWORD})
+                                                                       "password": ACCOUNT_PASSWORD,
+                                                             "code": mfa_code("owner@example.org")})
     assert response.headers["Location"].endswith("/platform")
 
 
@@ -387,7 +389,8 @@ def test_wrong_confirmations_count_towards_the_lockout(owner):
     from app.security import throttle
     for _ in range(throttle.LOGIN_MAX_FAILURES):
         owner.post("/account/confirm", data={"csrf_token": csrf_from(owner, "/account"), "password": "guess guess"})
-    locked = owner.post("/account/confirm", data={"csrf_token": csrf_from(owner, "/account"), "password": ACCOUNT_PASSWORD})
+    locked = owner.post("/account/confirm", data={"csrf_token": csrf_from(owner, "/account"), "password": ACCOUNT_PASSWORD,
+                                                             "code": mfa_code("owner@example.org")})
     assert "Too many failed attempts" in locked.get_data(as_text=True)
 
 

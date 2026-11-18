@@ -50,7 +50,7 @@ def login(client, password=ACCOUNT_PASSWORD, next_url="", email="admin@example.o
 
 @pytest.fixture
 def account(db):
-    make_user("admin@example.org", role="admin")
+    make_user("admin@example.org", role="admin", mfa=False)
 
 
 def test_login_rejects_wrong_password(client, account):

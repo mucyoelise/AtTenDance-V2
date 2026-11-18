@@ -105,3 +105,39 @@ def set_name(user_id, name):
 def set_email(user_id, email, verified_at):
     """Change the address (it must be free; the UNIQUE index refuses a taken one)."""
     get_db().execute("UPDATE users SET email = ?, email_verified_at = ? WHERE id = ?", email, verified_at, user_id)
+
+
+def set_mfa(user_id, encrypted_secret, enabled_at, last_step):
+    get_db().execute("UPDATE users SET mfa_secret = ?, mfa_enabled_at = ?, mfa_last_step = ? WHERE id = ?",
+                     encrypted_secret, enabled_at, last_step, user_id)
+
+
+def clear_mfa(user_id):
+    get_db().execute("UPDATE users SET mfa_secret = NULL, mfa_enabled_at = NULL, mfa_last_step = NULL WHERE id = ?",
+                     user_id)
+    get_db().execute("DELETE FROM recovery_codes WHERE user_id = ?", user_id)
+
+
+def advance_mfa_step(user_id, step):
+    """Record a used code's time step, only if it is newer than the last one (no replay)."""
+    return get_db().execute("UPDATE users SET mfa_last_step = ? WHERE id = ? AND "
+                            "(mfa_last_step IS NULL OR mfa_last_step < ?)", step, user_id, step) == 1
+
+
+def replace_recovery_codes(user_id, code_hashes, created_at):
+    db = get_db()
+    db.execute("DELETE FROM recovery_codes WHERE user_id = ?", user_id)
+    for code_hash in code_hashes:
+        db.execute("INSERT INTO recovery_codes (user_id, code_hash, created_at) VALUES (?, ?, ?)",
+                   user_id, code_hash, created_at)
+
+
+def use_recovery_code(user_id, code_hash, at):
+    """Use one recovery code once. Returns True only for the call that used it."""
+    return get_db().execute("UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? "
+                            "AND used_at IS NULL", at, user_id, code_hash) == 1
+
+
+def recovery_codes_left(user_id):
+    return get_db().execute("SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL",
+                            user_id)[0]["n"]

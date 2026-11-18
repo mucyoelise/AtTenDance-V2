@@ -53,6 +53,17 @@ Add any of these to `.env`:
 
 Expired records are deleted once a day while the app runs, or on demand with `python -m flask --app app purge-expired`.
 
+### Two-step verification
+
+The platform owner and every organization administrator must use **two-step verification** with an authenticator app (Google Authenticator, Microsoft Authenticator, 2FAS, Aegis and similar). It is optional for members. Until an owner or administrator sets it up, every page leads to the setup page.
+
+- **Setting up:** **Account → Security → Set up two-step verification** shows a QR code to scan (or a key to type in) and asks for one code from the app. It then shows **10 recovery codes**, once: save them somewhere safe. Each one signs you in once if you lose your phone.
+- **Signing in:** after the password, the app's 6-digit code (or a recovery code). Wrong codes count towards the same 15-minute lockout as wrong passwords. Each code works once.
+- **Sensitive actions** ask for the password **and** a code again when the last check was more than 10 minutes ago.
+- On the **Security** page you can replace the authenticator app, make new recovery codes (the old ones stop working) or, as a member, turn two-step verification off. A password reset does not turn it off.
+
+The server needs `SECRETS_ENCRYPTION_KEY` in `.env` to store authenticator secrets encrypted (see `.env.example`). **Keep a copy of this key**: without it, nobody with two-step verification can sign in, and the app refuses to start if the key cannot read the stored secrets.
+
 ### Email
 
 AtTenDance sends email for account verification and password resets (set up in the following updates). Configure it in `.env` (see `.env.example`):

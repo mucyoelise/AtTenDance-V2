@@ -1,0 +1,32 @@
+{% extends "layout.html" %}
+{% block title %}Set up two-step verification{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">{{ "Replace your authenticator app" if replacing else "Set up two-step verification" }}</h3>
+  {% if unavailable %}
+  <p>The server is not set up for two-step verification yet. The person who runs AtTenDance must set <code>SECRETS_ENCRYPTION_KEY</code> (see the README).</p>
+  {% else %}
+  {% if required and not replacing %}
+  <p class="alert alert-info">Your role requires two-step verification. Set it up to continue.</p>
+  {% endif %}
+  <ol>
+    <li>Install an authenticator app on your phone (for example Google Authenticator, Microsoft Authenticator, 2FAS or Aegis).</li>
+    <li>Scan this code with the app:</li>
+  </ol>
+  <div class="mfa-qr">{{ qr | safe }}</div>
+  <p class="form-text">Can't scan it? Enter this key in the app instead: <code class="mfa-key">{{ secret }}</code></p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="mb-2">
+      <label class="form-label" for="code">3. Enter the 6-digit code the app shows</label>
+      <input class="form-control code-input" id="code" name="code" inputmode="numeric" autocomplete="one-time-code"
+             maxlength="10" required autofocus>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">{{ "Replace" if replacing else "Turn on" }}</button>
+      {% if replacing or not required %}<a class="btn btn-outline" href="{{ url_for('auth.security') }}">Cancel</a>{% endif %}
+    </div>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
