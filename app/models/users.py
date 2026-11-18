@@ -162,6 +162,7 @@ def search(query, limit):
     return get_db().execute(
         "SELECT users.id, users.email, users.name, users.is_platform_owner, users.created_at, users.last_login_at, "
         "users.email_verified_at, users.disabled_at, users.mfa_enabled_at, memberships.role, memberships.status, "
+        "(SELECT COUNT(*) FROM passkeys WHERE passkeys.user_id = users.id) AS passkeys, "
         "organizations.name AS org_name FROM users "
         "LEFT JOIN memberships ON memberships.user_id = users.id "
         "LEFT JOIN organizations ON organizations.id = memberships.org_id "

@@ -10,7 +10,7 @@ from app.security import sessions
 from app.security.auth import (account_required, active_membership, current_user, is_org_admin, is_platform_owner,
                                log_event, mark_recently_authenticated, pending_mfa_user, recent_auth_required,
                                sign_in, sign_out, start_mfa_challenge)
-from app.services import accounts, members, mfa, notifications, people, registration
+from app.services import accounts, members, mfa, notifications, passkeys, people, registration
 from app.services import organizations as orgs
 
 
@@ -45,7 +45,8 @@ def safe_next(value):
 
 def login_page(code=200, email=""):
     setup = not accounts.any_account_exists()
-    return render_template("login.html", setup_required=setup, email=email), 503 if setup else code
+    return render_template("login.html", setup_required=setup, email=email,
+                           passkeys_available=passkeys.available()), 503 if setup else code
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -148,6 +149,7 @@ def confirm():
 @account_required
 def security():
     return render_template("security.html", user=g.user, devices=sessions.active(g.user["id"]),
+                           passkey_list=passkeys.of_user(g.user["id"]), passkeys_available=passkeys.available(),
                            mfa_on=mfa.enabled(g.user), mfa_required=mfa.required_for(g.user, g.membership),
                            codes_left=mfa.recovery_codes_left(g.user["id"]) if mfa.enabled(g.user) else 0)
 

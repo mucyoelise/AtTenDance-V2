@@ -46,7 +46,8 @@ def load_identity():
 # Pages an account can use before its email address is verified.
 UNVERIFIED_ALLOWED = {"static", "public.healthz", "auth.verify_pending", "auth.resend_verification",
                       "auth.verify_email", "auth.logout", "auth.forgot_password", "auth.reset_password",
-                      "setup.owner_setup", "setup.recover_owner", "setup.accept_invite"}
+                      "setup.owner_setup", "setup.recover_owner", "setup.accept_invite",
+                      "passkeys.login_options", "passkeys.login"}
 
 
 def require_verified_email():

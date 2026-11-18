@@ -645,3 +645,5 @@ main .btn.btn-outline--danger { color: var(--clr-red); border-color: var(--clr-r
 .code-input { font-family: var(--bs-font-monospace, monospace); letter-spacing: .15em; max-width: 18rem; }
 .recovery-codes { columns: 2; list-style: none; padding-left: 0; font-size: 1.05rem; }
 .recovery-codes li { padding: .2rem 0; }
+.passkey-divider { display: flex; align-items: center; gap: .75rem; color: var(--bs-secondary-color, #6c757d); margin-bottom: .75rem; }
+.passkey-divider::before, .passkey-divider::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .35; }

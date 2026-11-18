@@ -20,11 +20,12 @@ CHANGE_EMAIL = "change_email"
 OWNER_SETUP = "owner_setup"
 OWNER_RECOVERY = "owner_recovery"
 ADMIN_INVITE = "admin_invite"
-PURPOSES = {VERIFY_EMAIL, RESET_PASSWORD, CHANGE_EMAIL, OWNER_SETUP, OWNER_RECOVERY, ADMIN_INVITE}
+PASSKEY_LOGIN = "passkey_login"   # a passkey sign-in challenge (visitors have no session to keep it in)
+PURPOSES = {VERIFY_EMAIL, RESET_PASSWORD, CHANGE_EMAIL, OWNER_SETUP, OWNER_RECOVERY, ADMIN_INVITE, PASSKEY_LOGIN}
 
 # How long each kind of link works, in minutes.
 LIFETIME_MINUTES = {VERIFY_EMAIL: 24 * 60, RESET_PASSWORD: 30, CHANGE_EMAIL: 60, OWNER_SETUP: 60,
-                    OWNER_RECOVERY: 30, ADMIN_INVITE: 3 * 24 * 60}
+                    OWNER_RECOVERY: 30, ADMIN_INVITE: 3 * 24 * 60, PASSKEY_LOGIN: 5}
 
 
 def _now():

@@ -172,7 +172,7 @@ def test_owner_resets_someones_two_step_verification(owner_client, db):
     ada = make_user("ada@example.org", role="admin")
     ada_client = flask_app.test_client()
     sign_in(ada_client, "ada@example.org")
-    assert "was removed" in act(owner_client, ada, "reset-mfa")
+    assert "were removed" in act(owner_client, ada, "reset-mfa")
     assert not mfa.enabled(accounts.get_user(ada))
     assert db.execute("SELECT COUNT(*) AS n FROM user_sessions WHERE user_id = ? AND revoked_at IS NULL", ada)[0]["n"] == 0
     assert ada_client.get("/known").headers["Location"].startswith("/login"), "signed out"
@@ -180,7 +180,7 @@ def test_owner_resets_someones_two_step_verification(owner_client, db):
     sign_in(fresh, "ada@example.org")
     assert fresh.get("/known").headers["Location"].endswith("/account/mfa/setup"), "an admin sets it up again"
     assert emails(to="ada@example.org")[-1]["Subject"] == "Your AtTenDance two-step verification was reset"
-    assert "does not use two-step" in act(owner_client, ada, "reset-mfa")
+    assert "does not use two-step verification or passkeys" in act(owner_client, ada, "reset-mfa")
 
 
 def test_account_actions_need_a_recent_check_with_a_code(owner_client, db):

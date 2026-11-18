@@ -93,7 +93,7 @@ def account_action(user_id, action):
             message = f"{user['email']} can sign in again."
         else:
             user = owner.reset_mfa(g.user, user_id)
-            message = (f"Two-step verification of {user['email']} was removed and they were signed out. "
+            message = (f"Two-step verification and passkeys of {user['email']} were removed and they were signed out. "
                        "They set it up again at their next sign-in.")
     except owner.OwnerError as error:
         flash(str(error), "danger")

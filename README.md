@@ -64,6 +64,17 @@ The platform owner and every organization administrator must use **two-step veri
 
 The server needs `SECRETS_ENCRYPTION_KEY` in `.env` to store authenticator secrets encrypted (see `.env.example`). **Keep a copy of this key**: without it, nobody with two-step verification can sign in, and the app refuses to start if the key cannot read the stored secrets.
 
+### Passkeys
+
+Anyone can add a **passkey** under **Account → Security → Add a passkey**. It signs in with a fingerprint, face or the device's PIN instead of the password and code, through the device itself (Windows Hello, Touch ID, Android) or a password manager that syncs passkeys (iCloud Keychain, Google Password Manager and others). On the login page choose **Sign in with a passkey**: no email or code is needed.
+
+- A passkey always asks the device to check that it is really you, so it counts as **both factors**. Owners and administrators skip the code step with it, but must still keep their authenticator app, which is how they get back in if they lose the device.
+- A passkey only works on this site's address, so a copy of the login page on another site cannot use it. Only its public key is stored here.
+- Adding one asks for the password (and code) again if the last check is more than 10 minutes old. The Security page lists each passkey (name, when it was added and last used, synced or one device only) and can remove it; also delete it from the device or password manager.
+- A password reset keeps passkeys. The platform owner's **Reset two-step** and `recover-owner` remove them, because a lost device may hold one.
+
+Passkeys work only where browsers allow them: on **HTTPS with a domain name** (`PUBLIC_BASE_URL=https://attendance.example.org`), or on `http://localhost` while testing. They do not work on an IP address such as `https://192.168.1.20:8443`. There the passkey buttons are hidden and everything else works as before. `PUBLIC_BASE_URL` must be exactly the address people open, including any port, because a passkey is tied to it.
+
 ### Email
 
 AtTenDance sends email for account verification and password resets (set up in the following updates). Configure it in `.env` (see `.env.example`):

@@ -25,6 +25,16 @@
       <a class="btn btn-outline" href="{{ url_for('auth.forgot_password') }}">Forgot password?</a>
     </div>
   </form>
+  {% if passkeys_available %}
+  <div class="passkey-login mt-3" data-passkey="login" data-csrf="{{ csrf_token() }}" hidden
+       data-options-url="{{ url_for('passkeys.login_options') }}" data-login-url="{{ url_for('passkeys.login') }}"
+       data-next="{{ request.args.get('next', '')[:500] }}">
+    <div class="passkey-divider"><span>or</span></div>
+    <button class="btn btn-outline w-100" type="button" data-passkey-start>Sign in with a passkey</button>
+    <div data-passkey-message hidden role="alert"></div>
+  </div>
+  <script src="{{ url_for('static', filename='passkeys.js') }}" nonce="{{ csp_nonce() }}"></script>
+  {% endif %}
   <p class="form-text mt-3">Have an invite code? <a href="{{ url_for('members.join') }}">Join your organization</a>. Running a school or company? <a href="{{ url_for('organizations.request_organization') }}">Register your organization</a>.</p>
   {% endif %}
 </div>

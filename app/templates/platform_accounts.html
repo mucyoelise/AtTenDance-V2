@@ -28,7 +28,7 @@
         <tr>
           <td>{{ a.name }}<br><small>{{ a.email }}</small>{% if not a.email_verified_at %}<br><small class="text-muted">email not verified</small>{% endif %}</td>
           <td>{% if a.is_platform_owner %}Platform owner{% elif a.org_name %}{{ a.org_name }}<br><small>{{ a.role | capitalize }}{% if a.status == 'pending' %} (waiting){% endif %}</small>{% else %}—{% endif %}</td>
-          <td>{{ "On" if a.mfa_enabled_at else "Off" }}</td>
+          <td>{{ "On" if a.mfa_enabled_at else "Off" }}{% if a.passkeys %}<br><small>{{ a.passkeys }} passkey{{ "s" if a.passkeys != 1 }}</small>{% endif %}</td>
           <td>{{ a.last_login_at[:16].replace("T", " ") if a.last_login_at else "Never" }}</td>
           <td>{% if a.disabled_at %}<span class="badge text-bg-danger">Disabled</span>{% else %}Active{% endif %}</td>
           <td>
@@ -39,11 +39,11 @@
               <input type="hidden" name="q" value="{{ query }}">
               <button class="btn btn-sm btn-outline" type="submit">{{ "Enable" if a.disabled_at else "Disable" }}</button>
             </form>
-            {% if a.mfa_enabled_at %}
+            {% if a.mfa_enabled_at or a.passkeys %}
             <form method="post" action="{{ url_for('platform.account_action', user_id=a.id, action='reset-mfa') }}" class="d-inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="q" value="{{ query }}">
-              <button class="btn btn-sm btn-outline" type="submit" title="For someone who lost their phone and recovery codes">Reset two-step</button>
+              <button class="btn btn-sm btn-outline" type="submit" title="For someone who lost their phone and recovery codes: removes their authenticator app and passkeys">Reset two-step</button>
             </form>
             {% endif %}
             {% endif %}
