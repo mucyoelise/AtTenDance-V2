@@ -5,7 +5,7 @@ from app import timezones
 from app.models.db import transaction
 from app.security import throttle
 from app.security.auth import current_org_id, current_user, log_event, org_admin_required, sign_in
-from app.services import accounts
+from app.services import accounts, members
 from app.services import organizations as orgs
 
 bp = Blueprint("organizations", __name__)
@@ -72,6 +72,12 @@ def settings():
             orgs.disable_invite_code(org_id)
             log_event("invite_code_disabled")
             flash("Invite code turned off. Nobody can join until you create a new one.")
+        elif action in {"approval_on", "approval_off"}:
+            required = action == "approval_on"
+            members.set_join_approval(org_id, required)
+            log_event("join_approval_changed", required=required)
+            flash("New members now wait for an administrator's approval." if required
+                  else "New members can use the organization as soon as they join.")
         return redirect(url_for("organizations.settings"))
     org = orgs.get_org(org_id)
     return render_template("organization.html", org=org, invite_code=orgs.format_invite_code(org["invite_code"]))

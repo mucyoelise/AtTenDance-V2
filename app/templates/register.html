@@ -1,19 +1,19 @@
 {% extends "layout.html" %}
 
-{% block title %}Register{% endblock %}
+{% block title %}{{ page_title | default("Register") }}{% endblock %}
 
 {% from "_macros.html" import camera_view %}
 
 {% block main %}
-<form class="register-card" action="{{ url_for('people.register') }}" method="post">
+<form class="register-card" action="{{ action_url | default(url_for('people.register')) }}" method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <h3 class="form-title">Register a person</h3>
+  <h3 class="form-title">{{ page_title | default("Register a person") }}</h3>
 
   <div class="register-grid">
 
     <div class="register-camera">
       <div class="camera-frame">
-        {{ camera_view("register", "Live camera preview") }}
+        {{ camera_view(camera_mode | default("register"), "Live camera preview") }}
       </div>
 
       <div class="enroll-progress" aria-live="polite">
@@ -52,13 +52,14 @@
 
       <div class="mb-3">
         <label class="form-label" for="contact">Phone number</label>
+        {% set contact_required = require_contact | default(true) %}
         <input class="form-control" id="contact" name="contact" type="tel"
-               inputmode="numeric" pattern="[0-9]+" autocomplete="off" required value="{{ form.contact }}">
-        <div class="form-text">Digits only.</div>
+               inputmode="numeric" pattern="[0-9]+" autocomplete="off" {% if contact_required %}required{% endif %} value="{{ form.contact }}">
+        <div class="form-text">Digits only.{% if not contact_required %} Optional.{% endif %}</div>
       </div>
 
       <div class="form-actions">
-        <button class="btn" id="register-submit" type="submit">Register</button>
+        <button class="btn" id="register-submit" type="submit">{{ submit_label | default("Register") }}</button>
       </div>
       <p class="form-text" id="register-hint"></p>
     </div>
@@ -94,7 +95,7 @@
   }
   async function poll() {
     try {
-      const response = await fetch("{{ url_for('people.register_status') }}", {cache: "no-store"});
+      const response = await fetch("{{ status_url | default(url_for('people.register_status')) }}", {cache: "no-store"});
       if (response.ok) show(await response.json());
     } catch (_) { /* retry below */ }
     setTimeout(poll, 600);

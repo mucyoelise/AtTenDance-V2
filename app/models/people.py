@@ -51,9 +51,21 @@ def org_of(person_id):
     return rows[0]["org_id"] if rows else None
 
 
-def create(org_id, first_name, last_name, contact, created_at):
-    return get_db().execute("INSERT INTO people (org_id, first_name, last_name, contact, created_at) "
-                            "VALUES (?, ?, ?, ?, ?)", org_id, first_name, last_name, contact, created_at)
+def create(org_id, first_name, last_name, contact, created_at, user_id=None):
+    return get_db().execute("INSERT INTO people (org_id, first_name, last_name, contact, created_at, user_id) "
+                            "VALUES (?, ?, ?, ?, ?, ?)", org_id, first_name, last_name, contact, created_at, user_id)
+
+
+def of_user(org_id, user_id):
+    """The person record a member account registered in this organization, or None."""
+    rows = get_db().execute("SELECT id, first_name, last_name, contact, created_at, user_id FROM people "
+                            "WHERE org_id = ? AND user_id = ?", org_id, user_id)
+    return rows[0] if rows else None
+
+
+def unlink_user(org_id, user_id):
+    """Keep the person and their history, but no longer tie them to the account."""
+    get_db().execute("UPDATE people SET user_id = NULL WHERE org_id = ? AND user_id = ?", org_id, user_id)
 
 
 def update(org_id, person_id, first_name, last_name, contact):
@@ -103,6 +115,12 @@ def all_faces():
 
 def replace_face(face_id, encoding_blob):
     get_db().execute("UPDATE face_encodings SET encoding = ? WHERE id = ?", encoding_blob, face_id)
+
+
+def delete_faces(org_id, person_id):
+    """Remove a person's face encodings (their check-ins stay). Returns how many."""
+    return get_db().execute("DELETE FROM face_encodings WHERE person_id IN "
+                            "(SELECT id FROM people WHERE id = ? AND org_id = ?)", person_id, org_id)
 
 
 def face_count(person_id):

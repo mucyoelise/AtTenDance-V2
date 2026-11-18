@@ -69,5 +69,15 @@ def set_invite_code(org_id, code, at):
                      code, at if code else None, org_id)
 
 
+def find_by_invite_code(code):
+    """The organization whose current invite code this is, or None."""
+    rows = get_db().execute("SELECT * FROM organizations WHERE invite_code = ?", code) if code else []
+    return rows[0] if rows else None
+
+
+def set_join_approval(org_id, required):
+    get_db().execute("UPDATE organizations SET join_requires_approval = ? WHERE id = ?", 1 if required else 0, org_id)
+
+
 def invite_code_taken(code):
     return bool(get_db().execute("SELECT 1 FROM organizations WHERE invite_code = ?", code))

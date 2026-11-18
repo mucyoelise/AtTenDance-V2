@@ -32,6 +32,41 @@ def names(org_id):
     return people_model.names(org_id)
 
 
+class PeopleError(ValueError):
+    """A user-facing reason a registration was refused."""
+
+
+def register_self(org_id, user_id, first_name, last_name, contact, samples):
+    """A member registers their own face (with consent). Returns the person id.
+
+    The person is linked to the account. If an admin reset the member's face,
+    the same person (and their attendance history) gets the new samples.
+    """
+    captured_at = org_now(org_id).isoformat(timespec="seconds")
+    with transaction():
+        person = people_model.of_user(org_id, user_id)
+        if person and people_model.face_count(person["id"]):
+            raise PeopleError("Your face is already registered. Ask an administrator to reset it first.")
+        if person:
+            person_id = person["id"]
+            people_model.update(org_id, person_id, first_name, last_name, contact)
+        else:
+            person_id = people_model.create(org_id, first_name, last_name, contact, captured_at, user_id=user_id)
+        for sample in samples:
+            people_model.add_face(person_id, encode_face(sample), captured_at)
+        privacy.record_consent(person_id, recorded_by="self")
+    galleries.invalidate(org_id)
+    return person_id
+
+
+def of_user(org_id, user_id):
+    """The member's own person record (with face sample count), or None."""
+    person = people_model.of_user(org_id, user_id)
+    if person:
+        person["samples"] = people_model.face_count(person["id"])
+    return person
+
+
 def register(org_id, first_name, last_name, contact, samples):
     """Store a new person with their face samples and consent, in one transaction. Returns the id."""
     captured_at = org_now(org_id).isoformat(timespec="seconds")
