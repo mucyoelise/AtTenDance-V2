@@ -48,7 +48,7 @@
       </div>
     </div>
   </nav>
-  {% with messages = get_flashed_messages(with_categories=true) %}
+  {% with messages = get_flashed_messages(with_categories=true) + page_messages() %}
   {% if messages %}<header><div class="alert alert-{{ messages[0][0] }} mb-0 text-center" role="alert">{{ messages | map(attribute=1) | join(' ') }}</div></header>{% endif %}
   {% endwith %}
   <main class="container-fluid py-5 text-center flex-fill">{% block main %}{% endblock %}</main>

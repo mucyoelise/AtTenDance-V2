@@ -16,7 +16,7 @@ from app.services import attendance as attendance_service
 from app.services import people as people_service
 from conftest import flask_app
 import app as app_package
-from conftest import PASSWORD, add_person, csrf_from, default_gallery, fake_encoding
+from conftest import add_person, make_user, sign_in, csrf_from, default_gallery, fake_encoding
 
 
 @pytest.fixture
@@ -121,8 +121,9 @@ def test_outdated_consent_version_is_rejected(admin):
 
 
 def test_admin_actions_are_audited(client, db):
-    client.post("/login", data={"password": "nope", "csrf_token": csrf_from(client)})
-    client.post("/login", data={"password": PASSWORD, "csrf_token": csrf_from(client)})
+    make_user("admin@example.org", role="admin")
+    sign_in(client, "nobody@example.org", "wrong password!")
+    sign_in(client, "admin@example.org")
     pid = add_person(db, "Ana", "Uwase", "1", fake_encoding(7))
     token = csrf_from(client, f"/person/{pid}/edit")
     client.post(f"/person/{pid}/edit", data={"first_name": "Ana", "last_name": "Uwase", "contact": "2", "csrf_token": token})

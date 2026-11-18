@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1
-# AtTenDance V2 production image. NOTE: written without access to Docker and not
-# yet built; see README "Docker" for how to build and check it.
+# AtTenDance V2 production image; see README "Docker".
 
 # ---- build stage: dlib compiles from source (several minutes, ~2 GB RAM) ----
 FROM python:3.14-slim AS build

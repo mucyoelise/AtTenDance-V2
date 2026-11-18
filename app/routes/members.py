@@ -5,7 +5,7 @@ from flask import Blueprint, flash, g, jsonify, redirect, render_template, reque
 from app.errors import apology
 from app.models.db import transaction
 from app.recognition.enrollment import ENROLL_MIN_SAMPLES
-from app.routes.helpers import session_token
+from app.routes.helpers import notify, session_token
 from app.security import throttle
 from app.security.auth import current_org_id, current_user, log_event, member_required, org_admin_required, sign_in
 from app.security.face_encryption import encryption_enabled
@@ -25,8 +25,8 @@ def _join_form(form=None, code=200):
 def join():
     """Create a member account with an organization's invite code (never an admin)."""
     user = current_user()
-    if (user and not members.can_join(user)) or getattr(g, "legacy_admin", False):
-        flash("This account already belongs to an organization or has an organization request waiting.", "warning")
+    if (user and not members.can_join(user)):
+        notify("This account already belongs to an organization or has an organization request waiting.", "warning")
         return redirect(url_for("auth.account") if user else url_for("public.index"))
     if request.method == "GET":
         return _join_form({"code": request.args.get("code", "")[:20]})
@@ -35,14 +35,14 @@ def join():
     client = request.remote_addr or "unknown"
     keys = [f"join:{client}"]
     if throttle.is_locked(keys):
-        flash("Too many attempts with invalid invite codes. Wait 15 minutes and try again.", "danger")
+        notify("Too many attempts with invalid invite codes. Wait 15 minutes and try again.", "danger")
         return _join_form(form, 429)
     try:
         if user:
             org, status = members.join(user["id"], form["code"])
         else:
             if not throttle.signup_allowed(client):
-                flash("Too many new accounts from this address. Try again in an hour.", "danger")
+                notify("Too many new accounts from this address. Try again in an hour.", "danger")
                 return _join_form(form, 429)
             password = request.form.get("password", "")
             if password != request.form.get("confirm_password", ""):
@@ -56,17 +56,17 @@ def join():
     except members.InvalidInviteCode as error:
         if throttle.record_failure(keys):
             log_event("join_locked", minutes=throttle.LOGIN_WINDOW_SECONDS // 60)
-        flash(str(error), "danger")
+        notify(str(error), "danger")
         return _join_form(form)
     except (accounts.AccountError, members.MemberError) as error:
-        flash(str(error), "danger")
+        notify(str(error), "danger")
         return _join_form(form)
     throttle.clear(keys)
     log_event("member_joined", org_id=org["id"], status=status)
     if status == "pending":
-        flash("Your request to join has been sent.")
+        notify("Your request to join has been sent.")
     else:
-        flash(f"Welcome to {org['name']}! Register your face so you can check in.")
+        notify(f"Welcome to {org['name']}! Register your face so you can check in.")
     return redirect(url_for("auth.account"))
 
 

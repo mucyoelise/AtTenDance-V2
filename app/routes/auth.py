@@ -1,14 +1,14 @@
 """Signing in and out, and the user's own account page."""
-import hmac
-import os
+from urllib.parse import unquote, urlsplit
 
 from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for
 
+from app.routes.helpers import notify
 from app.security import throttle
-from app.security.auth import (account_required, active_membership, is_org_admin, is_platform_owner,
-                               legacy_login_enabled, log_event, sign_in, sign_in_legacy)
+from app.security.auth import account_required, active_membership, is_org_admin, is_platform_owner, log_event, sign_in
 from app.services import accounts, members, people
 from app.services import organizations as orgs
+
 
 bp = Blueprint("auth", __name__)
 
@@ -21,10 +21,27 @@ def home_for_current_user():
     return url_for("auth.account")
 
 
+def safe_next(value):
+    """A path on this site to go to after signing in, or None.
+
+    Only plain local paths are kept: no scheme or host, no "//" or backslash
+    (which browsers may read as "//"), and no control characters.
+    """
+    if not value or not value.startswith("/") or value.startswith("//"):
+        return None
+    if "\\" in value or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        return None
+    parts = urlsplit(value)
+    if parts.scheme or parts.netloc:
+        return None
+    if unquote(value).replace("\\", "/").startswith("//"):
+        return None
+    return value
+
+
 def login_page(code=200, email=""):
-    setup = not os.environ.get("ADMIN_PASSWORD") and not accounts.any_account_exists()
-    return render_template("login.html", setup_required=setup, legacy=legacy_login_enabled(), email=email), \
-        503 if setup else code
+    setup = not accounts.any_account_exists()
+    return render_template("login.html", setup_required=setup, email=email), 503 if setup else code
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -34,25 +51,19 @@ def login():
     client = request.remote_addr or "unknown"
     email = accounts.normalize_email(request.form.get("email"))[:accounts.EMAIL_MAX_LENGTH]
     password = request.form.get("password", "")
+    # Oversized input cannot be a valid password: refuse it without hashing it.
+    plausible = len(password) <= accounts.PASSWORD_MAX_LENGTH
     keys = throttle.keys_for(client, email)
     if throttle.is_locked(keys):
-        flash("Too many failed attempts. Wait 15 minutes and try again.", "danger")
+        notify("Too many failed attempts. Wait 15 minutes and try again.", "danger")
         return login_page(429, email)
 
-    user = accounts.authenticate(email, password) if email else None
-    legacy = not email and legacy_login_enabled() and \
-        hmac.compare_digest(password.encode(), os.environ["ADMIN_PASSWORD"].encode())
-    if user or legacy:
+    user = accounts.authenticate(email, password) if email and plausible else None
+    if user:
         throttle.clear(keys)
-        if user:
-            sign_in(user)
-        else:
-            sign_in_legacy()
+        sign_in(user)
         log_event("login")
-        destination = request.args.get("next", "")
-        if not destination.startswith("/") or destination.startswith("//"):
-            destination = home_for_current_user()
-        return redirect(destination)
+        return redirect(safe_next(request.args.get("next")) or home_for_current_user())
 
     locked = throttle.record_failure(keys)
     # A failure for an organization's account shows on that organization's
@@ -63,8 +74,7 @@ def login():
     log_event("login_failed", org_id=org_id, **({"email": email} if email else {}))
     if locked:
         log_event("login_locked", org_id=org_id, minutes=throttle.LOGIN_WINDOW_SECONDS // 60)
-    flash("That email or password was not correct." if email or not legacy_login_enabled()
-          else "That password was not correct.", "danger")
+    notify("That email or password was not correct.", "danger")
     return login_page(200, email)
 
 
@@ -79,9 +89,16 @@ def logout():
 @account_required
 def account():
     if request.method == "POST":
-        current = request.form.get("current_password", "")
+        current = request.form.get("current_password", "")[:accounts.PASSWORD_MAX_LENGTH + 1]
         new = request.form.get("new_password", "")
-        if not accounts.authenticate(g.user["email"], current):
+        # Wrong current passwords count against the account's sign-in lockout, so a
+        # stolen session cannot be used to guess the password.
+        keys = throttle.keys_for(request.remote_addr or "unknown", g.user["email"])
+        if throttle.is_locked(keys):
+            flash("Too many failed attempts. Wait 15 minutes and try again.", "danger")
+        elif len(current) > accounts.PASSWORD_MAX_LENGTH or not accounts.authenticate(g.user["email"], current):
+            if throttle.record_failure(keys):
+                log_event("login_locked", minutes=throttle.LOGIN_WINDOW_SECONDS // 60)
             flash("Your current password was not correct.", "danger")
         elif new != request.form.get("confirm_password", ""):
             flash("The new passwords do not match.", "danger")

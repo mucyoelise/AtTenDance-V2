@@ -1,7 +1,8 @@
 # AtTenDance V2 behind Caddy, which provides HTTPS automatically.
 #   SITE_ADDRESS=attendance.example.org docker compose up -d   # public domain: trusted certificate
 #   SITE_ADDRESS=192.168.1.20 docker compose up -d             # LAN address: Caddy's local CA
-# Not yet tested with Docker; see README "Docker".
+# Put DEFAULT_TIMEZONE in .env first (the container clock is UTC), then create the
+# first accounts: docker compose exec app python -m flask --app app create-owner
 #
 # Separate from AtTenDance V1: its own project name (so containers and volumes
 # are never shared with V1) and host ports 8080/8443 instead of 80/443.
@@ -10,7 +11,7 @@ name: attendance-v2
 services:
   app:
     build: .
-    env_file: .env                 # ADMIN_PASSWORD, FLASK_SECRET_KEY and optional settings
+    env_file: .env                 # FLASK_SECRET_KEY, DEFAULT_TIMEZONE and optional settings
     environment:
       DATA_DIR: /data
       TRUSTED_PROXIES: "1"         # Caddy is the one proxy in front of the app

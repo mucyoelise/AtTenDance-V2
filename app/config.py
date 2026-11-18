@@ -3,8 +3,10 @@
 Invalid values stop the app at startup with a clear message, rather than
 failing later during a request.
 """
+import logging
 import os
 import secrets
+from datetime import timedelta
 
 from cachelib.file import FileSystemCache
 
@@ -37,18 +39,36 @@ LIVENESS_CAMERA_MIRRORED = env_flag("LIVENESS_CAMERA_MIRRORED")
 privacy.retention_policy()  # fail at startup on an invalid retention setting
 
 
+# Signed-in sessions end after this many hours without a request.
+SESSION_LIFETIME_HOURS = max(1, int(os.environ.get("SESSION_LIFETIME_HOURS", "") or 12))
+# Most server-side sessions kept at once. Only signed-in users have one.
+SESSION_STORE_LIMIT = 10_000
+
+
+def secret_key():
+    key = os.environ.get("FLASK_SECRET_KEY")
+    if not key:
+        logging.getLogger("app").warning(
+            "FLASK_SECRET_KEY is not set: using a random key, so everyone is signed out whenever the app "
+            "restarts. Set it in .env (see README).")
+        key = secrets.token_hex(32)
+    return key
+
+
 def flask_settings():
     """Flask and Flask-Session configuration for create_app()."""
     return {
         "TEMPLATES_AUTO_RELOAD": True,
-        "SECRET_KEY": os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32),
+        "SECRET_KEY": secret_key(),
         "SESSION_PERMANENT": False,
+        # How long a server-side session lives without a request.
+        "PERMANENT_SESSION_LIFETIME": timedelta(hours=SESSION_LIFETIME_HOURS),
         # Server-side sessions as files: under DATA_DIR when set, else ./flask_session
         # (the same place the older "filesystem" session type used).
         "SESSION_TYPE": "cachelib",
         "SESSION_CACHELIB": FileSystemCache(
             os.path.join(os.environ["DATA_DIR"] if os.environ.get("DATA_DIR") else os.getcwd(), "flask_session"),
-            threshold=500, mode=0o600),
+            threshold=SESSION_STORE_LIMIT, mode=0o600),
         # Its own cookie name: browsers share cookies across ports on one host, so V1 and
         # V2 running side by side on localhost would otherwise log each other out.
         "SESSION_COOKIE_NAME": "attendance_v2_session",

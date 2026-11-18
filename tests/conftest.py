@@ -11,9 +11,8 @@ _session_dir = tempfile.mkdtemp(prefix="attendance-test-")
 _original_cwd = os.getcwd()
 os.chdir(_session_dir)
 os.environ["ATTENDANCE_DB"] = os.path.join(_session_dir, "unused.db")
-os.environ["ADMIN_PASSWORD"] = "correct horse battery staple"
 # Tests set these themselves; ignore any values from the developer's shell.
-for _name in ("FACE_ENCRYPTION_KEY", "LIVENESS_MODE", "LIVENESS_CAMERA_MIRRORED",
+for _name in ("ADMIN_PASSWORD", "FACE_ENCRYPTION_KEY", "LIVENESS_MODE", "LIVENESS_CAMERA_MIRRORED",
               "ATTENDANCE_RETENTION_DAYS", "AUDIT_RETENTION_DAYS"):
     os.environ.pop(_name, None)
 
@@ -29,7 +28,6 @@ from app.services import people as people_service  # noqa: E402
 flask_app = create_app()
 os.chdir(_original_cwd)
 
-PASSWORD = os.environ["ADMIN_PASSWORD"]
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +64,7 @@ def client():
     return flask_app.test_client()
 
 
-def csrf_from(client, path="/login"):
+def csrf_from(client, path="/join"):
     html = client.get(path).get_data(as_text=True)
     match = re.search(r'name="csrf_token" value="([^"]+)"', html)
     assert match, f"No CSRF token on {path}"
@@ -97,14 +95,6 @@ def admin(client):
     make_user("admin@example.org", "Ada Admin", role="admin")
     response = sign_in(client, "admin@example.org")
     assert response.status_code == 302 and response.headers["Location"].endswith("/admin")
-    return client
-
-
-@pytest.fixture
-def legacy_admin(client):
-    """Signed in with ADMIN_PASSWORD in setup mode (no platform owner yet)."""
-    response = client.post("/login", data={"password": PASSWORD, "csrf_token": csrf_from(client)})
-    assert response.status_code == 302
     return client
 
 

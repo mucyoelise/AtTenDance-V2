@@ -3,8 +3,7 @@
 {% block title %}Remove{% endblock %}
 
 {% block main %}
-<form class="form-card text-start" action="{{ url_for('people.remove') }}" method="post"
-      onsubmit="return confirm('Remove this person and all of their attendance history?')">
+<form id="remove-form" class="form-card text-start" action="{{ url_for('people.remove') }}" method="post">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <h3 class="form-title">Remove a person</h3>
 
@@ -39,4 +38,9 @@
     </div>
   {% endif %}
 </form>
+<script nonce="{{ csp_nonce() }}">
+  document.getElementById("remove-form").addEventListener("submit", (event) => {
+    if (!confirm("Remove this person and all of their attendance history?")) event.preventDefault();
+  });
+</script>
 {% endblock %}

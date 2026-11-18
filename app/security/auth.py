@@ -7,27 +7,18 @@ or changed password takes effect on the next request.
 current_org_id() is the only source of the organization a request acts for.
 Routes read it and pass it to services; it never comes from request data.
 """
-import os
 from functools import wraps
 
 from flask import current_app, g, redirect, request, session, url_for
 
-from app.models.db import DEFAULT_ORG_ID
 from app.errors import apology
 from app.services import accounts
 from app.services.privacy import audit
 
 
-def legacy_login_enabled():
-    """Setup mode: ADMIN_PASSWORD signs in as the Default organization's admin
-    until a platform owner account exists (`flask create-owner`)."""
-    return bool(os.environ.get("ADMIN_PASSWORD")) and not accounts.owner_exists()
-
-
 def load_identity():
     """Before every request: load the signed-in user and membership from the database."""
     g.user = g.membership = None
-    g.legacy_admin = False
     if request.endpoint in {"static", "public.healthz"}:
         return
     user_id = session.get("user_id")
@@ -39,10 +30,8 @@ def load_identity():
         g.user = user
         g.membership = accounts.membership_of(user_id)
     elif session.get("admin"):
-        if legacy_login_enabled():
-            g.legacy_admin = True
-        else:
-            session.clear()
+        # A session from the removed ADMIN_PASSWORD setup mode: sign it out.
+        session.clear()
 
 
 # These read g with defaults: error pages (e.g. a CSRF rejection) can render
@@ -52,7 +41,7 @@ def current_user():
 
 
 def signed_in():
-    return current_user() is not None or getattr(g, "legacy_admin", False)
+    return current_user() is not None
 
 
 def active_membership():
@@ -64,8 +53,6 @@ def active_membership():
 
 
 def is_org_admin():
-    if getattr(g, "legacy_admin", False):
-        return True
     membership = active_membership()
     return bool(membership and membership["role"] == "admin")
 
@@ -83,8 +70,6 @@ def current_org_id():
     waiting for approval, or in an organization that is not active, gives no
     access.
     """
-    if getattr(g, "legacy_admin", False):
-        return DEFAULT_ORG_ID
     membership = active_membership()
     return membership["org_id"] if membership else None
 
@@ -117,15 +102,7 @@ def sign_in(user):
     session["epoch"] = user["session_epoch"]
     current_app.session_interface.regenerate(session)
     accounts.record_login(user["id"])
-    g.user, g.membership, g.legacy_admin = user, accounts.membership_of(user["id"]), False
-
-
-def sign_in_legacy():
-    """Setup mode: sign in as the Default organization's admin without an account."""
-    session.clear()
-    session["admin"] = True
-    current_app.session_interface.regenerate(session)
-    g.legacy_admin = True
+    g.user, g.membership = user, accounts.membership_of(user["id"])
 
 
 def actor_role():
@@ -136,7 +113,7 @@ def actor_role():
             return "owner"
         membership = getattr(g, "membership", None)
         return membership["role"] if membership else "user"
-    return "admin" if getattr(g, "legacy_admin", False) else "public"
+    return "public"
 
 
 def log_event(action, person_id=None, org_id=None, **details):

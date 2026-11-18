@@ -71,10 +71,15 @@
     <p id="camera-error" class="camera-error" role="alert" hidden></p>
     <script src="{{ url_for('static', filename='camera.js') }}" defer></script>
   {% else %}
-    <img src="{{ url_for('kiosk.video_feed', mode=mode) }}" alt="{{ alt }}" class="webcam"
-         onerror="this.hidden=true; document.getElementById('camera-error').hidden=false;">
+    <img id="server-camera" src="{{ url_for('kiosk.video_feed', mode=mode) }}" alt="{{ alt }}" class="webcam">
     <p id="camera-error" class="camera-error" hidden>
       The camera could not start. Check that it is connected and available to the computer running AtTenDance.
     </p>
+    <script nonce="{{ csp_nonce() }}">
+      document.getElementById("server-camera").addEventListener("error", (event) => {
+        event.target.hidden = true;
+        document.getElementById("camera-error").hidden = false;
+      });
+    </script>
   {% endif %}
 {%- endmacro %}

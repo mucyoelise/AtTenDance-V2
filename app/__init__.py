@@ -19,10 +19,10 @@ from app import config
 from app.cli import COMMANDS
 from app.routes import BLUEPRINTS
 from app.errors import apology
-from app.routes.helpers import TEMPLATE_FILTERS
+from app.routes.helpers import TEMPLATE_FILTERS, page_messages
 from app.security import auth
-from app.security.csrf import csrf_protect, csrf_token
-from app.security.headers import security_headers
+from app.security.csrf import csrf_protect, csrf_token, set_visitor_cookie
+from app.security.headers import csp_nonce, security_headers
 from app.services import privacy
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -67,6 +67,7 @@ def create_app():
     app.before_request(csrf_protect)
     app.before_request(auth.load_identity)
     app.after_request(security_headers)
+    app.after_request(set_visitor_cookie)
     app.register_error_handler(413, too_large)
 
     for blueprint in BLUEPRINTS:
@@ -78,5 +79,6 @@ def create_app():
     app.jinja_env.globals.update(
         csrf_token=csrf_token, camera_source=lambda: config.CAMERA_SOURCE,
         is_org_admin=auth.is_org_admin, is_platform_owner=auth.is_platform_owner,
-        signed_in=auth.signed_in, current_user=auth.current_user)
+        signed_in=auth.signed_in, current_user=auth.current_user, page_messages=page_messages,
+        csp_nonce=csp_nonce)
     return app

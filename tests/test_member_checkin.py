@@ -66,18 +66,18 @@ def check_ins(db):
 
 # ---------------------------------------------------------------- who can check in
 
-def test_visitors_must_sign_in(client, db):
+def test_visitors_must_sign_in(client, db, monkeypatch):
     response = client.get("/attendance")
     assert response.status_code == 302 and "/login?next=/attendance" in response.headers["Location"]
     assert client.get("/attendance/status").status_code == 302
-    token = csrf_from(client, "/login")
+    token = csrf_from(client, "/join")
     assert client.post("/api/frames/attendance", headers={"X-CSRF-Token": token}).status_code == 401
+    monkeypatch.setattr("app.config.CAMERA_SOURCE", "server")
     assert client.get("/video_feed/attendance").status_code == 302
     assert "Mark attendance" in client.get("/").get_data(as_text=True), "the landing page still offers it"
 
 
-def test_owner_pending_members_and_setup_mode_cannot_check_in(db, legacy_admin):
-    assert legacy_admin.get("/attendance").status_code == 403, "setup mode has no person to check in"
+def test_owner_and_pending_members_cannot_check_in(db):
     make_user("owner@example.org", owner=True)
     owner = flask_app.test_client()
     sign_in(owner, "owner@example.org")
@@ -186,6 +186,7 @@ def test_page_and_frames_are_refused_before_the_window_opens(member, db, monday_
     assert response.status_code == 403
     body = response.get_json()
     assert body["error"] == "closed" and body["status"]["window"]["state"] == "upcoming"
+    monkeypatch.setattr("app.config.CAMERA_SOURCE", "server")
     assert member.get("/video_feed/attendance").status_code == 403
     assert check_ins(db) == []
 

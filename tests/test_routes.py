@@ -1,5 +1,7 @@
 import dataclasses
 
+import pytest
+
 import numpy as np
 
 from app.recognition import liveness
@@ -11,7 +13,7 @@ from app.security import face_encryption
 from app.security import throttle
 from app.services import attendance as attendance_service
 from app.services import people as people_service
-from conftest import PASSWORD, add_member_person, add_org, add_person, csrf_from, default_gallery, fake_encoding
+from conftest import ACCOUNT_PASSWORD, make_user, add_member_person, add_org, add_person, csrf_from, default_gallery, fake_encoding
 
 
 def add_check_in(db, person_id, day, time):
@@ -28,7 +30,8 @@ def test_public_pages_load(client):
         "check-in needs a signed-in member"
 
 
-def test_admin_pages_require_login(client):
+def test_admin_pages_require_login(client, monkeypatch):
+    monkeypatch.setattr("app.config.CAMERA_SOURCE", "server")  # the stream exists only in server-camera mode
     for path in ["/admin", "/known", "/register", "/remove", "/attendance.csv", "/person/1/edit", "/video_feed/register"]:
         response = client.get(path)
         assert response.status_code == 302 and "/login" in response.headers["Location"], path
@@ -40,34 +43,56 @@ def test_unknown_camera_mode(client):
 
 # ---------------------------------------------------------------- login
 
-def test_login_rejects_wrong_password(client):
-    response = client.post("/login", data={"password": "nope", "csrf_token": csrf_from(client)})
+def login(client, password=ACCOUNT_PASSWORD, next_url="", email="admin@example.org"):
+    query = f"?next={next_url}" if next_url else ""
+    return client.post(f"/login{query}", data={"email": email, "password": password, "csrf_token": csrf_from(client)})
+
+
+@pytest.fixture
+def account(db):
+    make_user("admin@example.org", role="admin")
+
+
+def test_login_rejects_wrong_password(client, account):
+    response = login(client, "not the password")
     assert response.status_code == 200
     assert "not correct" in response.get_data(as_text=True)
 
 
-def test_login_redirects_to_safe_next(client):
-    token = csrf_from(client)
-    response = client.post("/login?next=//evil.example", data={"password": PASSWORD, "csrf_token": token})
-    assert response.headers["Location"].endswith("/admin")
+@pytest.mark.parametrize("target", ["//evil.example", "/\\evil.example", "/%5Cevil.example", "https://evil.example/",
+                                    "/\t/evil.example", "javascript:alert(1)", "evil.example"])
+def test_login_never_redirects_off_site(client, account, target):
+    response = login(client, next_url=target)
+    assert response.headers["Location"].endswith("/admin"), target
 
 
-def test_login_handles_non_ascii_password(client):
-    response = client.post("/login", data={"password": "mot de passe é", "csrf_token": csrf_from(client)})
-    assert response.status_code == 200
+def test_login_keeps_a_safe_next(client, account):
+    assert login(client, next_url="/dashboard?days=7").headers["Location"].endswith("/dashboard?days=7")
 
 
-def test_login_locks_out_after_repeated_failures(client):
+def test_login_handles_non_ascii_password(client, account):
+    assert login(client, "mot de passe é").status_code == 200
+
+
+def test_login_refuses_absurdly_long_passwords_without_hashing(client, account, monkeypatch):
+    def must_not_hash(*args):
+        raise AssertionError("an oversized password must not be hashed")
+    monkeypatch.setattr("app.services.accounts.verify_password", must_not_hash)
+    response = login(client, "x" * 100_000)
+    assert response.status_code == 200 and "not correct" in response.get_data(as_text=True)
+
+
+def test_login_locks_out_after_repeated_failures(client, account):
     for _ in range(throttle.LOGIN_MAX_FAILURES):
-        client.post("/login", data={"password": "nope", "csrf_token": csrf_from(client)})
-    response = client.post("/login", data={"password": PASSWORD, "csrf_token": csrf_from(client)})
-    assert response.status_code == 429
+        login(client, "nope")
+    assert login(client).status_code == 429
 
 
-def test_post_without_csrf_token_is_rejected(client):
-    assert client.post("/login", data={"password": PASSWORD}).status_code == 400
+def test_post_without_csrf_token_is_rejected(client, account):
+    data = {"email": "admin@example.org", "password": ACCOUNT_PASSWORD}
+    assert client.post("/login", data=data).status_code == 400
     client.get("/login")
-    assert client.post("/login", data={"password": PASSWORD, "csrf_token": "forged"}).status_code == 400
+    assert client.post("/login", data={**data, "csrf_token": "forged"}).status_code == 400
 
 
 def test_admin_post_without_csrf_is_rejected(admin, db):

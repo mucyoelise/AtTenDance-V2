@@ -67,7 +67,7 @@
   </div>
 </form>
 
-<script>
+<script nonce="{{ csp_nonce() }}">
 (() => {
   const fill = document.getElementById("enroll-fill");
   const bar = fill.parentElement;

@@ -226,7 +226,7 @@ def test_only_the_owner_can_decide(client, admin, db):
         response = someone.post(f"/platform/organizations/{org_id}/approve", data={"csrf_token": token})
         assert response.status_code == 403
     anonymous = flask_app.test_client()
-    token = csrf_from(anonymous, "/login")
+    token = csrf_from(anonymous, "/join")
     response = anonymous.post(f"/platform/organizations/{org_id}/approve", data={"csrf_token": token})
     assert response.status_code == 302 and "/login" in response.headers["Location"]
     assert orgs.get_org(org_id)["status"] == "pending"
