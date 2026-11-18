@@ -105,3 +105,16 @@ def admin_invitation(email, org, token):
                        f"AtTenDance. To accept, open this link:\n\n{url}\n\nIt works once, for "
                        f"{_hours(tokens.ADMIN_INVITE)}. Administrators must use two-step verification with an "
                        "authenticator app on their phone." + SIGNATURE)
+
+
+def promoted(user, org_name):
+    return mailer.send(user["email"], f"You are now an administrator of {org_name}",
+                       f"Hello {user['name']},\n\nAn administrator of {org_name} made you an administrator on "
+                       "AtTenDance. The next time you open it, you will be asked to set up two-step verification "
+                       f"with an authenticator app on your phone.\n\n{mailer.link('/login')}" + SIGNATURE)
+
+
+def demoted(user, org_name):
+    return mailer.send(user["email"], f"You are no longer an administrator of {org_name}",
+                       f"Hello {user['name']},\n\nYou are now a member of {org_name} on AtTenDance, no longer an "
+                       "administrator. Your attendance history and registered face are unchanged." + SIGNATURE)

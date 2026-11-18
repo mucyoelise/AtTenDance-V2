@@ -167,3 +167,21 @@ def search(query, limit):
         "LEFT JOIN organizations ON organizations.id = memberships.org_id "
         "WHERE users.email LIKE ? ESCAPE '\\' OR users.name LIKE ? ESCAPE '\\' "
         "ORDER BY users.is_platform_owner DESC, users.id DESC LIMIT ?", like, like, limit)
+
+
+def promote_member(org_id, user_id):
+    """Make an approved member (verified, not disabled) an admin. Returns True if one changed."""
+    return get_db().execute("UPDATE memberships SET role = 'admin' WHERE org_id = ? AND user_id = ? "
+                            "AND role = 'member' AND status = 'active' AND user_id IN "
+                            "(SELECT id FROM users WHERE email_verified_at IS NOT NULL AND disabled_at IS NULL)",
+                            org_id, user_id) == 1
+
+
+def demote_admin(org_id, user_id):
+    """Make an admin a member, only if another admin who can sign in remains (checked in the
+    same statement, so two admins demoting each other at once cannot both succeed)."""
+    return get_db().execute(
+        "UPDATE memberships SET role = 'member' WHERE org_id = ? AND user_id = ? AND role = 'admin' "
+        "AND (SELECT COUNT(*) FROM memberships AS m JOIN users ON users.id = m.user_id "
+        "     WHERE m.org_id = ? AND m.user_id != ? AND m.role = 'admin' AND m.status = 'active' "
+        "     AND users.disabled_at IS NULL) >= 1", org_id, user_id, org_id, user_id) == 1

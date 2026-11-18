@@ -34,6 +34,9 @@
           {% endif %}
           {% if signed_in() %}
           {% if current_user() %}
+          {% if active_membership() %}
+          <li class="nav-item"><a class="nav-link{% if endpoint == 'members.own_attendance' %} active{% endif %}" href="{{ url_for('members.own_attendance') }}">My attendance</a></li>
+          {% endif %}
           <li class="nav-item"><a class="nav-link{% if endpoint == 'auth.account' %} active{% endif %}" href="{{ url_for('auth.account') }}">Account</a></li>
           {% endif %}
           <li class="nav-item">
