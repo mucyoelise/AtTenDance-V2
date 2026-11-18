@@ -1,4 +1,5 @@
-"""Slowing down password guessing: failed sign-ins per client address and per email.
+"""Slowing down password guessing (failed sign-ins per client address and per
+email) and mass sign-ups (new accounts per client address).
 
 Kept in memory, so the count resets when the app restarts (the app runs as a
 single process; see deploy/gunicorn.conf.py).
@@ -61,3 +62,38 @@ def clear(keys):
 def reset():
     with _login_lock:
         _login_failures.clear()
+        _signups.clear()
+
+
+# ---------------------------------------------------------------- sign-ups
+
+# Accounts created per client address per hour, so one machine cannot flood
+# the platform owner with organization requests.
+SIGNUP_MAX_PER_WINDOW = 5
+SIGNUP_WINDOW_SECONDS = 60 * 60
+_signups = {}
+
+
+def _recent(store, key, window):
+    cutoff = time.monotonic() - window
+    attempts = [t for t in store.get(key, []) if t > cutoff]
+    if attempts:
+        store[key] = attempts
+    else:
+        store.pop(key, None)
+    return attempts
+
+
+def signup_allowed(client):
+    with _login_lock:
+        return len(_recent(_signups, client, SIGNUP_WINDOW_SECONDS)) < SIGNUP_MAX_PER_WINDOW
+
+
+def record_signup(client):
+    with _login_lock:
+        if len(_signups) >= LOGIN_TRACKED_KEYS:
+            for key in list(_signups):
+                _recent(_signups, key, SIGNUP_WINDOW_SECONDS)
+            while len(_signups) >= LOGIN_TRACKED_KEYS:
+                _signups.pop(next(iter(_signups)))
+        _signups.setdefault(client, []).append(time.monotonic())

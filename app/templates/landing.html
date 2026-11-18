@@ -15,10 +15,13 @@
 
   <p class="landing-note">Not registered yet? Please reach out to the administrator to be added.</p>
 
-  {% if session.get('admin') %}
+  {% if is_org_admin() %}
     <a class="btn btn-outline" href="{{ url_for('reports.admin_home') }}">Attendance records</a>
+  {% elif signed_in() %}
+    <a class="btn btn-outline" href="{{ url_for('auth.account') }}">Your account</a>
   {% else %}
     <a class="btn btn-outline" href="{{ url_for('auth.login') }}">Log in</a>
+    <a class="btn btn-outline" href="{{ url_for('organizations.request_organization') }}">Register your organization</a>
   {% endif %}
 </div>
 {% endblock %}

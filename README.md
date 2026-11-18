@@ -91,7 +91,14 @@ People sign in with an email and password. There are three roles:
 - an organization's **administrators** manage its people, schedule, attendance and privacy settings.
 - **members** belong to an organization. For now they have only an account page; member check-in arrives in a later update.
 
-Create the accounts from the project folder (each command asks for the password without showing it):
+**New organizations.** Anyone can open **Register your organization** (`/organizations/new`) on the landing or login page, create an account and ask for an organization. The request waits for the platform owner, who approves or declines it on the **Organizations** page (`/platform`), and can later suspend or reactivate an organization. On approval the person who asked becomes the organization's administrator, and the organization gets:
+
+- an **Organization ID**, a short readable name such as `kigali-high-school`;
+- an **invite code** such as `K7QM-4XT2-9HPD`, shown to its administrators on the **Organization** page. Members will use it to join (next update). It never gives administrator access. Administrators can replace it with a new code or turn joining off.
+
+Sign-ups are limited to 5 new accounts per address per hour.
+
+Create the platform owner and the Default organization's administrators from the project folder (each command asks for the password without showing it):
 
 ```bash
 python -m flask --app app create-owner                  # the platform owner

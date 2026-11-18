@@ -628,3 +628,5 @@ main .btn.btn-outline--danger { color: var(--clr-red); border-color: var(--clr-r
 .camera-live__video { display: block; width: 100%; height: auto; transform: scaleX(-1); background: #0b0b0b; min-height: 12rem; }
 .camera-live__overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .kiosk .camera-error { margin: 1rem auto 0; max-width: 40rem; line-height: 1.5; }
+
+.invite-code code { font-size: 1.6rem; letter-spacing: .12em; padding: .3rem .6rem; }

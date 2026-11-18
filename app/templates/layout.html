@@ -22,6 +22,7 @@
           <li class="nav-item"><a class="nav-link{% if endpoint == 'people.register' %} active{% endif %}" href="{{ url_for('people.register') }}">Register</a></li>
           <li class="nav-item"><a class="nav-link{% if endpoint == 'schedule.schedule' %} active{% endif %}" href="{{ url_for('schedule.schedule') }}">Schedule</a></li>
           <li class="nav-item"><a class="nav-link{% if endpoint == 'privacy.privacy_page' %} active{% endif %}" href="{{ url_for('privacy.privacy_page') }}">Privacy</a></li>
+          <li class="nav-item"><a class="nav-link{% if endpoint == 'organizations.settings' %} active{% endif %}" href="{{ url_for('organizations.settings') }}">Organization</a></li>
           {% elif is_platform_owner() %}
           <li class="nav-item"><a class="nav-link{% if endpoint == 'platform.platform_home' %} active{% endif %}" href="{{ url_for('platform.platform_home') }}">Organizations</a></li>
           {% endif %}

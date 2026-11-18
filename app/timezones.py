@@ -33,3 +33,10 @@ def default_timezone():
             raise RuntimeError(f"DEFAULT_TIMEZONE={configured!r} is not a known time zone, e.g. Africa/Kigali")
         return configured
     return _system_timezone() or "UTC"
+
+
+def choices():
+    """Every IANA zone name, sorted, for a time zone picker."""
+    from zoneinfo import available_timezones
+
+    return sorted(zone for zone in available_timezones() if "/" in zone and not zone.startswith(("Etc/", "SystemV/")))

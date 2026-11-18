@@ -1,0 +1,77 @@
+"""Asking for a new organization, and an organization admin's settings page."""
+from flask import Blueprint, flash, g, redirect, render_template, request, url_for
+
+from app import timezones
+from app.models.db import transaction
+from app.security import throttle
+from app.security.auth import current_org_id, current_user, log_event, org_admin_required, sign_in
+from app.services import accounts
+from app.services import organizations as orgs
+
+bp = Blueprint("organizations", __name__)
+
+
+def _request_form(form=None, code=200):
+    return render_template("organization_request.html", form=form or {}, user=current_user(),
+                           zones=timezones.choices(), default_zone=timezones.default_timezone(),
+                           min_length=accounts.PASSWORD_MIN_LENGTH), code
+
+
+@bp.route("/organizations/new", methods=["GET", "POST"])
+def request_organization():
+    """Anyone can ask for an organization; the platform owner approves it.
+
+    Visitors create their account in the same step. A signed-in account can
+    ask if it has no organization and no request waiting.
+    """
+    user = current_user()
+    if (user and not orgs.can_request(user)) or getattr(g, "legacy_admin", False):
+        flash("This account already belongs to an organization or has a request waiting.", "warning")
+        return redirect(url_for("auth.account") if user else url_for("public.index"))
+    if request.method == "GET":
+        return _request_form()
+
+    form = {key: request.form.get(key, "").strip() for key in ("org_name", "timezone", "name", "email")}
+    client = request.remote_addr or "unknown"
+    try:
+        if user:
+            org_id = orgs.request_organization(user["id"], form["org_name"], form["timezone"])
+        else:
+            if not throttle.signup_allowed(client):
+                flash("Too many new accounts from this address. Try again in an hour.", "danger")
+                return _request_form(form, 429)
+            password = request.form.get("password", "")
+            if password != request.form.get("confirm_password", ""):
+                raise accounts.AccountError("The passwords do not match.")
+            # The account and its request are created together, or neither is.
+            with transaction():
+                user_id = accounts.create_user(form["email"], form["name"], password)
+                org_id = orgs.request_organization(user_id, form["org_name"], form["timezone"])
+            throttle.record_signup(client)
+            sign_in(accounts.get_user(user_id))
+    except (accounts.AccountError, orgs.OrganizationError) as error:
+        flash(str(error), "danger")
+        return _request_form(form)
+    log_event("organization_requested", org_id=org_id, name=orgs.get_org(org_id)["name"])
+    flash("Your request has been sent. The platform owner will review it; you can follow it on this page.")
+    return redirect(url_for("auth.account"))
+
+
+@bp.route("/organization", methods=["GET", "POST"])
+@org_admin_required
+def settings():
+    """The admin's view of their organization: its ID and the members' invite code."""
+    org_id = current_org_id()
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action == "rotate":
+            orgs.new_invite_code(org_id)
+            log_event("invite_code_rotated")  # never log the code itself
+            flash("New invite code created. The previous code no longer works.")
+        elif action == "disable":
+            orgs.disable_invite_code(org_id)
+            log_event("invite_code_disabled")
+            flash("Invite code turned off. Nobody can join until you create a new one.")
+        return redirect(url_for("organizations.settings"))
+    org = orgs.get_org(org_id)
+    return render_template("organization.html", org=org, invite_code=orgs.format_invite_code(org["invite_code"]))

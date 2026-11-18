@@ -24,3 +24,50 @@ def with_counts():
         "(SELECT COUNT(*) FROM memberships WHERE org_id = organizations.id AND role = 'member') AS members, "
         "(SELECT COUNT(*) FROM people WHERE org_id = organizations.id) AS people "
         "FROM organizations ORDER BY organizations.id")
+
+
+def slug_taken(slug):
+    return bool(get_db().execute("SELECT 1 FROM organizations WHERE slug = ?", slug))
+
+
+def create_request(name, slug, timezone, requested_by, created_at):
+    """A new organization awaiting the platform owner's approval. Returns its id."""
+    return get_db().execute(
+        "INSERT INTO organizations (name, slug, status, timezone, created_at, requested_by) "
+        "VALUES (?, ?, 'pending', ?, ?, ?)", name, slug, timezone, created_at, requested_by)
+
+
+def latest_request_by(user_id):
+    """The most recent organization this account asked for, or None."""
+    rows = get_db().execute("SELECT * FROM organizations WHERE requested_by = ? ORDER BY id DESC LIMIT 1", user_id)
+    return rows[0] if rows else None
+
+
+def pending_requests():
+    """Requests awaiting review, oldest first, with the requester's name and email."""
+    return get_db().execute(
+        "SELECT organizations.*, users.name AS requester_name, users.email AS requester_email "
+        "FROM organizations LEFT JOIN users ON users.id = organizations.requested_by "
+        "WHERE organizations.status = 'pending' ORDER BY organizations.id")
+
+
+def change_status(org_id, from_status, to_status, reviewed_by, at, note=None):
+    """Move an organization from one status to another, only if it is still in from_status.
+
+    Returns True if it changed (so two owners acting at once cannot both succeed).
+    """
+    approved = ", approved_at = ?" if to_status == "active" and from_status == "pending" else ""
+    params = [to_status, reviewed_by, at, note] + ([at] if approved else []) + [org_id, from_status]
+    return get_db().execute(
+        f"UPDATE organizations SET status = ?, reviewed_by = ?, reviewed_at = ?, review_note = ?{approved} "
+        "WHERE id = ? AND status = ?", *params) == 1
+
+
+def set_invite_code(org_id, code, at):
+    """Store a new invite code (or None to disable joining)."""
+    get_db().execute("UPDATE organizations SET invite_code = ?, invite_code_created_at = ? WHERE id = ?",
+                     code, at if code else None, org_id)
+
+
+def invite_code_taken(code):
+    return bool(get_db().execute("SELECT 1 FROM organizations WHERE invite_code = ?", code))

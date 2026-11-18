@@ -1,13 +1,15 @@
--- AtTenDance schema, version 6 (tracked in PRAGMA user_version).
+-- AtTenDance schema, version 7 (tracked in PRAGMA user_version).
 -- Apply with `flask --app app init-db`. The app also applies it on startup.
 
--- Each organization keeps its own people, schedule and attendance. Until
--- organization sign-up exists, everything belongs to organization 1, the
--- "Default organization".
+-- Each organization keeps its own people, schedule and attendance. Anyone
+-- can request an organization (status 'pending'); only the platform owner
+-- approves it. Records from before organizations existed belong to
+-- organization 1, the "Default organization".
 CREATE TABLE IF NOT EXISTS organizations (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
-    -- Short public identifier, lowercase letters, digits and hyphens.
+    -- Short public identifier (the "Organization ID"): lowercase letters,
+    -- digits and hyphens.
     slug TEXT NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending', 'active', 'rejected', 'suspended')),
@@ -15,8 +17,25 @@ CREATE TABLE IF NOT EXISTS organizations (
     -- "today" on admin pages, use the organization's local time.
     timezone TEXT NOT NULL DEFAULT 'UTC',
     created_at TEXT NOT NULL,
-    approved_at TEXT
+    approved_at TEXT,
+    -- The account that asked for the organization; it becomes the first
+    -- admin when the platform owner approves the request.
+    requested_by INTEGER REFERENCES users(id),
+    -- The platform owner's last decision (approve, reject, suspend,
+    -- reactivate), and an optional note shown to the requester.
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    review_note TEXT,
+    -- Lets people join as members (never as admins). 12 characters from an
+    -- alphabet without look-alike letters; NULL when joining is disabled.
+    invite_code TEXT,
+    invite_code_created_at TEXT
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS organizations_invite_code ON organizations(invite_code);
+-- At most one open request per account.
+CREATE UNIQUE INDEX IF NOT EXISTS organizations_one_pending_request
+    ON organizations(requested_by) WHERE status = 'pending';
 
 -- Sign-in accounts. A platform owner approves organizations; everyone else
 -- reaches an organization through exactly one membership.
