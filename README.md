@@ -1,4 +1,8 @@
-# AtTenDance
+# AtTenDance V2
+
+> **AtTenDance V2 is the multi-organization version of AtTenDance**, now in development (`2.0.0-dev`). It is planned to add organization accounts approved by a platform owner, member sign-up with invite codes, roles, attendance sessions with time windows, and full separation of each organization's data.
+>
+> V2 is a separate project. It started as an exact copy of [AtTenDance V1](https://github.com/mucyoelise/AtTenDance) at commit [`2249e14`](https://github.com/mucyoelise/AtTenDance/commit/2249e1436738ec36b9a33ab0d2a3f78fe8471f6f), without V1's history or data, and keeps every V1 feature. V1 is maintained separately and unchanged. The two can run on one computer: V2 has its own database, secrets, ports (5001 for `flask run`, 8001 for Gunicorn, 8080/8443 for Docker), session cookie and Docker volumes.
 
 AtTenDance is a Flask attendance app that uses face recognition to record check-ins. Kiosks use the camera of whatever device shows the check-in page (a laptop, tablet or phone), so one server can serve several kiosks. It stores face encodings in SQLite rather than camera images.
 
@@ -17,7 +21,7 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-Create a `.env` file in the project folder, or use the existing local file. Set your administrator password and a stable, random session secret:
+Create a `.env` file in the project folder (copy `.env.example`). Use new values, not those of a V1 installation. Set your administrator password and a stable, random session secret:
 
 ```dotenv
 ADMIN_PASSWORD=replace-with-a-long-unique-password
@@ -76,7 +80,7 @@ source .venv/bin/activate
 python -m flask --app app run
 ```
 
-You do not need to export the password or session secret each time. Open <http://127.0.0.1:5000/>. The public landing page lets registered people open the attendance camera without logging in. Use **Administrator login**, or open <http://127.0.0.1:5000/login>, and enter the password saved in `.env`; no username is required. If `ADMIN_PASSWORD` is not set, admin login explains the missing setup. Stop the server with `Ctrl+C`.
+`.flaskenv` makes `flask run` use port 5001, so V1 can keep port 5000. You do not need to export the password or session secret each time. Open <http://127.0.0.1:5001/>. The public landing page lets registered people open the attendance camera without logging in. Use **Administrator login**, or open <http://127.0.0.1:5001/login>, and enter the password saved in `.env`; no username is required. If `ADMIN_PASSWORD` is not set, admin login explains the missing setup. Stop the server with `Ctrl+C`.
 
 If the camera cannot be opened, the page says why: access blocked (allow the camera for the site in the browser settings), no camera found, the camera in use by another app, or a page that is not on HTTPS. With `CAMERA_SOURCE=server`, check that the webcam is connected to the computer running Flask. You can still explore the interface without a working camera.
 
@@ -92,7 +96,7 @@ python -m flask --app app make-cert            # self-signed certificate for loc
 TLS_CERT=certs/cert.pem TLS_KEY=certs/key.pem gunicorn -c gunicorn.conf.py app:app
 ```
 
-Then open `https://<this computer's address>:8000/attendance` on each kiosk device and accept the certificate warning once. `make-cert` prints the addresses it covers; add others with `--host name-or-ip`. Gunicorn loads `.env` itself, and turns on secure cookies when serving HTTPS.
+Then open `https://<this computer's address>:8001/attendance` on each kiosk device and accept the certificate warning once. `make-cert` prints the addresses it covers; add others with `--host name-or-ip`. Gunicorn loads `.env` itself, and turns on secure cookies when serving HTTPS.
 
 AtTenDance keeps kiosk state and the face cache in memory, so it runs as **one** Gunicorn worker process with several threads (`THREADS`, default 8). Face analysis is CPU-bound: `MAX_PARALLEL_ANALYSES` (default: the number of CPU cores) caps how many frames are analysed at once, and kiosks back off briefly when the server is busy. Expect each analysis to take 0.1–0.3 s per frame on a typical laptop CPU.
 
@@ -107,14 +111,16 @@ SITE_ADDRESS=attendance.example.org docker compose up -d --build   # a domain na
 SITE_ADDRESS=192.168.1.20 docker compose up -d --build             # a LAN address: Caddy's local CA
 ```
 
-The first build compiles `dlib` and takes several minutes. Configuration comes from `.env` as usual. The database, sessions and certificates live in the `attendance-data` volume (`DATA_DIR=/data`). To bring an existing database, copy `attendance.db` into the volume before the first start, for example `docker compose create app && docker compose cp attendance.db app:/data/attendance.db`, then make it writable by the container user (uid 10001). `GET /healthz` reports whether the app and its database respond.
+The compose project is named `attendance-v2` and Caddy publishes host ports 8080 (HTTP) and 8443 (HTTPS), so it never takes over V1's containers, volumes or ports 80/443. Open `https://<address>:8443/`. Change the ports with `HTTP_PORT` and `HTTPS_PORT`; use 80 and 443 only on a machine where V1 is not deployed. A public domain with a Let's Encrypt certificate needs ports 80 and 443. Caddy's automatic redirect from HTTP points to port 443, so with the default ports open the `https://` address directly.
+
+The first build compiles `dlib` and takes several minutes. Configuration comes from `.env` as usual. The database, sessions and certificates live in the `attendance-v2-data` volume (`DATA_DIR=/data`). To bring an existing database, copy `attendance.db` into the volume before the first start, for example `docker compose create app && docker compose cp attendance.db app:/data/attendance.db`, then make it writable by the container user (uid 10001). `GET /healthz` reports whether the app and its database respond.
 
 ### Server settings
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `DATA_DIR` | project folder | Where `attendance.db`, `flask_session/` and `certs/` live. |
-| `BIND` | `0.0.0.0:8000` | Gunicorn listen address. |
+| `BIND` | `0.0.0.0:8001` | Gunicorn listen address (V1 uses 8000). |
 | `THREADS` | `8` | Gunicorn threads (requests served at once). |
 | `TLS_CERT`, `TLS_KEY` | none | Serve HTTPS directly from Gunicorn. |
 | `TRUSTED_PROXIES` | `0` | Number of reverse proxies in front of the app whose `X-Forwarded-*` headers to trust (1 behind Caddy or nginx). Without it, every request seems to come from the proxy, so one person's failed logins would lock everyone out. |

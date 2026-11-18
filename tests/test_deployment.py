@@ -129,6 +129,35 @@ def test_health_check(client):
     response = client.get("/healthz")
     assert response.status_code == 200
     assert response.get_json()["status"] == "ok"
+    assert response.get_json()["version"] == app_module.APP_VERSION
+
+
+# ---------------------------------------------------------------- V2 separation
+
+ROOT = os.path.dirname(os.path.abspath(app_module.__file__))
+
+
+def test_version_is_v2():
+    assert app_module.APP_VERSION.startswith("2.")
+
+
+def test_session_cookie_is_separate_from_v1(client):
+    client.get("/attendance")
+    assert client.get_cookie("attendance_v2_session") is not None
+    assert client.get_cookie("session") is None
+
+
+def test_v2_ports_differ_from_v1():
+    import runpy
+
+    flaskenv = open(os.path.join(ROOT, ".flaskenv")).read()
+    assert "FLASK_RUN_PORT=5001" in flaskenv
+    os.environ.pop("BIND", None)
+    assert runpy.run_path(os.path.join(ROOT, "gunicorn.conf.py"))["bind"].endswith(":8001")
+    compose = open(os.path.join(ROOT, "docker-compose.yml")).read()
+    assert "name: attendance-v2" in compose
+    assert '"80:80"' not in compose and '"443:443"' not in compose
+    assert "attendance-v2-data:/data" in compose
 
 
 def test_security_headers(client):

@@ -29,6 +29,8 @@ from recognition import (ENROLL_MIN_SAMPLES, Enrollment, FaceGallery, KioskState
                          make_registration_processor)
 
 
+APP_VERSION = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION")).read().strip()
+
 app = Flask(__name__)
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
@@ -39,6 +41,9 @@ app.config["SESSION_TYPE"] = "cachelib"
 app.config["SESSION_CACHELIB"] = FileSystemCache(
     os.path.join(os.environ["DATA_DIR"] if os.environ.get("DATA_DIR") else os.getcwd(), "flask_session"),
     threshold=500, mode=0o600)
+# Its own cookie name: browsers share cookies across ports on one host, so V1 and
+# V2 running side by side on localhost would otherwise log each other out.
+app.config["SESSION_COOKIE_NAME"] = "attendance_v2_session"
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 # Enable when serving over HTTPS; browsers drop Secure cookies on plain http.
@@ -301,7 +306,7 @@ def healthz():
     except Exception:
         app.logger.exception("Health check failed")
         return jsonify(status="error"), 503
-    return jsonify(status="ok", schema=SCHEMA_VERSION)
+    return jsonify(status="ok", schema=SCHEMA_VERSION, version=APP_VERSION)
 
 
 @app.template_filter("clock_time")

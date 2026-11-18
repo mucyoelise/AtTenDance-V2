@@ -1,5 +1,19 @@
 # Design notes
 
+These notes describe AtTenDance V2, the multi-organization version. Everything below the first section is inherited from V1 (commit `2249e14`) and still applies. Sections on organizations, roles, sessions and data separation will be added as each part is built.
+
+## V2 and V1 side by side
+
+V2 is a separate repository and installation. It shares no database, secrets, session cookie, ports or Docker volumes with V1, so both can run on one computer without affecting each other:
+
+| | V1 | V2 |
+|---|---|---|
+| `flask run` | port 5000 | port 5001 (`.flaskenv`) |
+| Gunicorn | port 8000 | port 8001 |
+| Docker | project `attendance`, ports 80/443 | project `attendance-v2`, ports 8080/8443 |
+| Session cookie | `session` | `attendance_v2_session` |
+| Data | V1 folder or its volume | V2 folder or `attendance-v2-data` |
+
 ## Face encodings and SQLite
 
 The app stores face encodings rather than retaining registration photos. `face_recognition.face_encodings()` produces 128 numeric measurements for a detected face. Each person has 3 to 5 encodings in the `face_encodings` table; `database.encode_face()` stores each one in the `encoding` BLOB as 1024 bytes of raw little-endian float64 values, and `database.decode_face()` reads them back with `numpy.frombuffer`. Unlike the pickle format used by earlier versions, loading this data cannot execute code.

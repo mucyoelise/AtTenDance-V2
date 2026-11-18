@@ -1,7 +1,12 @@
-# AtTenDance behind Caddy, which provides HTTPS automatically.
+# AtTenDance V2 behind Caddy, which provides HTTPS automatically.
 #   SITE_ADDRESS=attendance.example.org docker compose up -d   # public domain: trusted certificate
 #   SITE_ADDRESS=192.168.1.20 docker compose up -d             # LAN address: Caddy's local CA
 # Not yet tested with Docker; see README "Docker".
+#
+# Separate from AtTenDance V1: its own project name (so containers and volumes
+# are never shared with V1) and host ports 8080/8443 instead of 80/443.
+name: attendance-v2
+
 services:
   app:
     build: .
@@ -12,7 +17,7 @@ services:
       SESSION_COOKIE_SECURE: "1"
       CAMERA_SOURCE: browser
     volumes:
-      - attendance-data:/data
+      - attendance-v2-data:/data
     expose:
       - "8000"
     restart: unless-stopped
@@ -25,17 +30,17 @@ services:
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-8080}:80"
+      - "${HTTPS_PORT:-8443}:443"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
+      - attendance-v2-caddy-data:/data
+      - attendance-v2-caddy-config:/config
     depends_on:
       - app
     restart: unless-stopped
 
 volumes:
-  attendance-data:
-  caddy-data:
-  caddy-config:
+  attendance-v2-data:
+  attendance-v2-caddy-data:
+  attendance-v2-caddy-config:

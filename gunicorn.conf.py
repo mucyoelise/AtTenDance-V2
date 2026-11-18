@@ -14,7 +14,8 @@ try:  # Load .env like `flask run` does (existing environment variables win).
 except ImportError:
     pass
 
-bind = os.environ.get("BIND", "0.0.0.0:8000")
+# V2 default port 8001, next to V1 on 8000. The Docker image sets BIND itself.
+bind = os.environ.get("BIND", "0.0.0.0:8001")
 workers = 1                      # do not raise: state is per process
 worker_class = "gthread"
 threads = int(os.environ.get("THREADS", "8"))
