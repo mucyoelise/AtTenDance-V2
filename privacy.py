@@ -39,10 +39,14 @@ def record_consent(db, person_id, recorded_by="admin"):
 
 # Human-readable labels for the audit page; unknown actions show as-is.
 AUDIT_ACTIONS = {
-    "login": "Admin logged in",
-    "login_failed": "Failed admin login",
+    "login": "Signed in",
+    "login_failed": "Failed sign-in",
     "login_locked": "Login locked after repeated failures",
-    "logout": "Admin logged out",
+    "logout": "Signed out",
+    "password_changed": "Password changed",
+    "password_reset": "Password reset from the command line",
+    "owner_created": "Platform owner account created",
+    "admin_created": "Organization admin account created",
     "person_registered": "Person registered",
     "person_updated": "Person details changed",
     "person_removed": "Person removed",
@@ -58,7 +62,7 @@ AUDIT_ACTIONS = {
 }
 
 
-def audit(action, actor, person_id=None, details=None, ip=None, org_id=None):
+def audit(action, actor, person_id=None, details=None, ip=None, org_id=None, user_id=None):
     """Append an audit event. Never pass biometric data in details.
 
     org_id is the organization the event concerns; None marks a platform-wide
@@ -66,9 +70,10 @@ def audit(action, actor, person_id=None, details=None, ip=None, org_id=None):
     """
     try:
         get_db().execute(
-            "INSERT INTO audit_log (at, actor, action, person_id, details, ip, org_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO audit_log (at, actor, action, person_id, details, ip, org_id, user_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             datetime.now().isoformat(timespec="seconds"), actor, action, person_id,
-            json.dumps(details, sort_keys=True) if details else None, ip, org_id,
+            json.dumps(details, sort_keys=True) if details else None, ip, org_id, user_id,
         )
     except Exception:
         # Auditing must never break check-in or admin work.
@@ -83,12 +88,13 @@ def audit_entries(org_id, action=None, limit=200):
     platform owner's view.
     """
     db = get_db()
-    scope = "(org_id = ? OR org_id IS NULL)"
+    select = ("SELECT audit_log.*, users.email AS user_email FROM audit_log "
+              "LEFT JOIN users ON users.id = audit_log.user_id "
+              "WHERE (audit_log.org_id = ? OR audit_log.org_id IS NULL)")
     if action:
-        rows = db.execute(f"SELECT * FROM audit_log WHERE {scope} AND action = ? ORDER BY id DESC LIMIT ?",
-                          org_id, action, limit)
+        rows = db.execute(f"{select} AND audit_log.action = ? ORDER BY audit_log.id DESC LIMIT ?", org_id, action, limit)
     else:
-        rows = db.execute(f"SELECT * FROM audit_log WHERE {scope} ORDER BY id DESC LIMIT ?", org_id, limit)
+        rows = db.execute(f"{select} ORDER BY audit_log.id DESC LIMIT ?", org_id, limit)
     for row in rows:
         row["label"] = AUDIT_ACTIONS.get(row["action"], row["action"])
         row["details"] = json.loads(row["details"]) if row["details"] else {}

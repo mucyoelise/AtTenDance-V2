@@ -11,11 +11,12 @@ from functools import wraps
 import click
 import numpy as np
 from cachelib.file import FileSystemCache
-from flask import (Flask, Response, abort, flash, jsonify, redirect,
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect,
                    render_template, request, session, url_for)
 from flask_session import Session
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+import accounts
 import analytics
 import cv2
 import privacy
@@ -82,12 +83,27 @@ galleries = GalleryRegistry()
 
 
 def current_org_id():
-    """The organization the current request acts for.
+    """The organization the signed-in user acts for, or None.
 
-    Always derived on the server, never from request data. Until accounts
-    exist, every admin and kiosk works for the Default organization.
+    Always derived on the server from the user's membership (loaded fresh on
+    every request), never from a URL, form or request body. A membership in
+    an organization that is not active gives no access.
     """
-    return DEFAULT_ORG_ID
+    if getattr(g, "legacy_admin", False):
+        return DEFAULT_ORG_ID
+    membership = getattr(g, "membership", None)
+    if membership and membership["org_status"] == "active":
+        return membership["org_id"]
+    return None
+
+
+def kiosk_org_id():
+    """The organization whose people the check-in page recognizes.
+
+    The signed-in user's organization; for visitors who are not signed in,
+    the Default organization, until members sign in to check in (phase 5g).
+    """
+    return current_org_id() or DEFAULT_ORG_ID
 # How long after a check-in the kiosk's Done button still confirms it.
 DONE_CONFIRMATION_SECONDS = 120
 
@@ -147,14 +163,28 @@ def session_token(key):
 # Failed admin logins per client address, to slow down password guessing.
 LOGIN_MAX_FAILURES = 5
 LOGIN_WINDOW_SECONDS = 15 * 60
+# Most addresses and emails whose failures are remembered at once.
+LOGIN_TRACKED_KEYS = 10_000
 _login_failures = {}
 _login_lock = threading.Lock()
 
 
-def log_event(action, person_id=None, **details):
+def actor_role():
+    """How the current request is signed in, for the audit log."""
+    user = getattr(g, "user", None)
+    if user:
+        if user["is_platform_owner"]:
+            return "owner"
+        membership = getattr(g, "membership", None)
+        return membership["role"] if membership else "user"
+    return "admin" if getattr(g, "legacy_admin", False) else "public"
+
+
+def log_event(action, person_id=None, org_id=None, **details):
     """Audit an action taken in the current request."""
-    audit(action, "admin" if session.get("admin") else "public", person_id=person_id,
-          details=details or None, ip=request.remote_addr, org_id=current_org_id())
+    user = getattr(g, "user", None)
+    audit(action, actor_role(), person_id=person_id, details=details or None, ip=request.remote_addr,
+          org_id=org_id if org_id is not None else current_org_id(), user_id=user["id"] if user else None)
 
 
 # ---------------------------------------------------------------- command line
@@ -183,6 +213,75 @@ def org_timezone_command(zone):
     db.execute("UPDATE organizations SET timezone = ? WHERE id = ?", zone, DEFAULT_ORG_ID)
     audit("org_timezone_changed", "cli", details={"from": current, "to": zone}, org_id=DEFAULT_ORG_ID)
     click.echo(f"Time zone changed from {current} to {zone}.")
+
+
+def _echo_account_error(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except accounts.AccountError as error:
+            raise click.ClickException(str(error)) from None
+    return wrapped
+
+
+_password_option = click.option("--password", prompt=True, hide_input=True, confirmation_prompt=True,
+                                help="Prompted for (hidden) if omitted.")
+
+
+@app.cli.command("create-owner")
+@click.option("--email", prompt=True)
+@click.option("--name", prompt=True)
+@_password_option
+@_echo_account_error
+def create_owner_command(email, name, password):
+    """Create the platform owner account. This ends setup mode: ADMIN_PASSWORD
+    no longer signs in, and sessions that used it are signed out."""
+    user_id = accounts.create_user(email, name, password, owner=True)
+    audit("owner_created", "cli", details={"email": accounts.normalize_email(email)}, user_id=user_id)
+    click.echo(f"Platform owner {accounts.normalize_email(email)} created. ADMIN_PASSWORD sign-in is now disabled.")
+
+
+@app.cli.command("create-admin")
+@click.option("--email", prompt=True)
+@click.option("--name", prompt=True)
+@click.option("--org", "org_slug", default="default", show_default=True, help="The organization's slug.")
+@_password_option
+@_echo_account_error
+def create_admin_command(email, name, org_slug, password):
+    """Create an administrator account for an active organization."""
+    org = get_db().execute("SELECT id, name, status FROM organizations WHERE slug = ?", org_slug)
+    if not org:
+        raise click.ClickException(f"No organization with the slug {org_slug!r}.")
+    if org[0]["status"] != "active":
+        raise click.ClickException(f"{org[0]['name']} is {org[0]['status']}, not active.")
+    db = get_db()
+    db.execute("BEGIN")
+    try:
+        user_id = accounts.create_user(email, name, password)
+        accounts.add_membership(user_id, org[0]["id"], "admin")
+        db.execute("COMMIT")
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
+    audit("admin_created", "cli", details={"email": accounts.normalize_email(email)},
+          org_id=org[0]["id"], user_id=user_id)
+    click.echo(f"{accounts.normalize_email(email)} is now an administrator of {org[0]['name']}.")
+
+
+@app.cli.command("reset-password")
+@click.option("--email", prompt=True)
+@_password_option
+@_echo_account_error
+def reset_password_command(email, password):
+    """Set a new password for an account and sign out all its sessions."""
+    user = accounts.find_user(email)
+    if not user:
+        raise click.ClickException("No account with that email.")
+    accounts.set_password(user["id"], password)
+    membership = accounts.membership_of(user["id"])
+    audit("password_reset", "cli", org_id=membership["org_id"] if membership else None, user_id=user["id"])
+    click.echo(f"Password changed for {user['email']}. Their sessions have been signed out.")
 
 
 @app.cli.command("purge-expired")
@@ -355,56 +454,167 @@ def clock_time(value):
 
 # ---------------------------------------------------------------- auth
 
-def login_required(fn):
-    @wraps(fn)
-    def wrapped(*args, **kwargs):
-        if not session.get("admin"):
-            return redirect(url_for("login", next=request.path))
-        return fn(*args, **kwargs)
-    return wrapped
+def legacy_login_enabled():
+    """Setup mode: ADMIN_PASSWORD signs in as the Default organization's admin
+    until a platform owner account exists (`flask create-owner`)."""
+    return bool(os.environ.get("ADMIN_PASSWORD")) and not accounts.owner_exists()
 
 
-def _recent_failures(client):
+@app.before_request
+def load_identity():
+    """Load the signed-in user and membership from the database on every request,
+    so a removed account, role or password change takes effect immediately."""
+    g.user = g.membership = None
+    g.legacy_admin = False
+    if request.endpoint in {"static", "healthz"}:
+        return
+    user_id = session.get("user_id")
+    if user_id:
+        user = accounts.get_user(user_id)
+        if not user or user["session_epoch"] != session.get("epoch"):
+            session.clear()
+            return
+        g.user = user
+        g.membership = accounts.membership_of(user_id)
+    elif session.get("admin"):
+        if legacy_login_enabled():
+            g.legacy_admin = True
+        else:
+            session.clear()
+
+
+# These read g with defaults: error pages (e.g. a CSRF rejection) can render
+# before load_identity has run.
+def current_user():
+    return getattr(g, "user", None)
+
+
+def signed_in():
+    return current_user() is not None or getattr(g, "legacy_admin", False)
+
+
+def is_org_admin():
+    if getattr(g, "legacy_admin", False):
+        return True
+    membership = getattr(g, "membership", None)
+    return bool(membership and membership["role"] == "admin" and membership["org_status"] == "active")
+
+
+def is_platform_owner():
+    user = current_user()
+    return bool(user and user["is_platform_owner"])
+
+
+app.jinja_env.globals.update(is_org_admin=is_org_admin, is_platform_owner=is_platform_owner,
+                             signed_in=signed_in, current_user=current_user)
+
+
+def _require(check, message):
+    """Decorator: sign-in needed (redirect to login), then check() (else 403)."""
+    def decorator(fn):
+        @wraps(fn)
+        def wrapped(*args, **kwargs):
+            if not signed_in():
+                return redirect(url_for("login", next=request.path))
+            if not check():
+                return apology(message, 403)
+            return fn(*args, **kwargs)
+        return wrapped
+    return decorator
+
+
+org_admin_required = _require(is_org_admin, "Only your organization's administrators can open this page.")
+platform_owner_required = _require(is_platform_owner, "Only the platform owner can open this page.")
+account_required = _require(lambda: current_user() is not None, "Sign in with your own account to open this page.")
+
+
+def _recent_failures(key):
     cutoff = clock.monotonic() - LOGIN_WINDOW_SECONDS
-    attempts = [t for t in _login_failures.get(client, []) if t > cutoff]
+    attempts = [t for t in _login_failures.get(key, []) if t > cutoff]
     if attempts:
-        _login_failures[client] = attempts
+        _login_failures[key] = attempts
     else:
-        _login_failures.pop(client, None)
+        _login_failures.pop(key, None)
     return attempts
+
+
+def home_for_current_user():
+    if is_platform_owner():
+        return url_for("platform_home")
+    if is_org_admin():
+        return url_for("admin_home")
+    return url_for("account")
+
+
+def sign_in(user):
+    """Start a fresh session for user (a new session id stops session fixation)."""
+    session.clear()
+    session["user_id"] = user["id"]
+    session["epoch"] = user["session_epoch"]
+    app.session_interface.regenerate(session)
+    accounts.record_login(user["id"])
+    g.user, g.membership, g.legacy_admin = user, accounts.membership_of(user["id"]), False
+
+
+def login_page(code=200, email=""):
+    setup = not os.environ.get("ADMIN_PASSWORD") and not get_db().execute("SELECT 1 FROM users LIMIT 1")
+    return render_template("login.html", setup_required=setup, legacy=legacy_login_enabled(), email=email), \
+        503 if setup else code
 
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    configured_password = os.environ.get("ADMIN_PASSWORD")
-    if not configured_password:
-        return render_template("login.html", setup_required=True), 503
-    if request.method == "POST":
-        client = request.remote_addr or "unknown"
+    if request.method == "GET":
+        return login_page()
+    client = request.remote_addr or "unknown"
+    email = accounts.normalize_email(request.form.get("email"))[:accounts.EMAIL_MAX_LENGTH]
+    password = request.form.get("password", "")
+    # Failures are limited per address and per account, so guessing one
+    # account's password from many addresses is slowed down too.
+    keys = [client] + ([f"email:{email}"] if email else [])
+    with _login_lock:
+        if any(len(_recent_failures(key)) >= LOGIN_MAX_FAILURES for key in keys):
+            flash("Too many failed attempts. Wait 15 minutes and try again.", "danger")
+            return login_page(429, email)
+
+    user = accounts.authenticate(email, password) if email else None
+    legacy = not email and legacy_login_enabled() and \
+        hmac.compare_digest(password.encode(), os.environ["ADMIN_PASSWORD"].encode())
+    if user or legacy:
         with _login_lock:
-            if len(_recent_failures(client)) >= LOGIN_MAX_FAILURES:
-                flash("Too many failed attempts. Wait 15 minutes and try again.", "danger")
-                return render_template("login.html", setup_required=False), 429
-        supplied = request.form.get("password", "")
-        if hmac.compare_digest(supplied.encode(), configured_password.encode()):
-            with _login_lock:
-                _login_failures.pop(client, None)
+            for key in keys:
+                _login_failures.pop(key, None)
+        if user:
+            sign_in(user)
+        else:
             session.clear()
             session["admin"] = True
-            log_event("login")
-            destination = request.args.get("next", "")
-            if not destination.startswith("/") or destination.startswith("//"):
-                destination = url_for("admin_home")
-            return redirect(destination)
-        with _login_lock:
-            failures = _login_failures.setdefault(client, [])
+            app.session_interface.regenerate(session)
+            g.legacy_admin = True
+        log_event("login")
+        destination = request.args.get("next", "")
+        if not destination.startswith("/") or destination.startswith("//"):
+            destination = home_for_current_user()
+        return redirect(destination)
+
+    with _login_lock:
+        if len(_login_failures) >= LOGIN_TRACKED_KEYS:
+            # Made-up emails must not grow this table without limit.
+            for key in list(_login_failures):
+                _recent_failures(key)
+            while len(_login_failures) >= LOGIN_TRACKED_KEYS:
+                _login_failures.pop(next(iter(_login_failures)))
+        locked = False
+        for key in keys:
+            failures = _login_failures.setdefault(key, [])
             failures.append(clock.monotonic())
-            locked = len(failures) == LOGIN_MAX_FAILURES
-        log_event("login_failed")
-        if locked:
-            log_event("login_locked", minutes=LOGIN_WINDOW_SECONDS // 60)
-        flash("That password was not correct.", "danger")
-    return render_template("login.html", setup_required=False)
+            locked = locked or len(failures) == LOGIN_MAX_FAILURES
+    log_event("login_failed", **({"email": email} if email else {}))
+    if locked:
+        log_event("login_locked", minutes=LOGIN_WINDOW_SECONDS // 60)
+    flash("That email or password was not correct." if email or not legacy_login_enabled()
+          else "That password was not correct.", "danger")
+    return login_page(200, email)
 
 
 @app.route("/logout", methods=["POST"])
@@ -412,6 +622,41 @@ def logout():
     log_event("logout")
     session.clear()
     return redirect(url_for("login"))
+
+
+@app.route("/account", methods=["GET", "POST"])
+@account_required
+def account():
+    if request.method == "POST":
+        current = request.form.get("current_password", "")
+        new = request.form.get("new_password", "")
+        if not accounts.authenticate(g.user["email"], current):
+            flash("Your current password was not correct.", "danger")
+        elif new != request.form.get("confirm_password", ""):
+            flash("The new passwords do not match.", "danger")
+        else:
+            try:
+                session["epoch"] = accounts.set_password(g.user["id"], new)
+            except accounts.AccountError as error:
+                flash(str(error), "danger")
+            else:
+                log_event("password_changed")
+                flash("Password changed. Your other sessions have been signed out.")
+                return redirect(url_for("account"))
+    return render_template("account.html", user=g.user, membership=g.membership,
+                           min_length=accounts.PASSWORD_MIN_LENGTH)
+
+
+@app.route("/platform")
+@platform_owner_required
+def platform_home():
+    orgs = get_db().execute(
+        "SELECT organizations.*, "
+        "(SELECT COUNT(*) FROM memberships WHERE org_id = organizations.id AND role = 'admin') AS admins, "
+        "(SELECT COUNT(*) FROM memberships WHERE org_id = organizations.id AND role = 'member') AS members, "
+        "(SELECT COUNT(*) FROM people WHERE org_id = organizations.id) AS people "
+        "FROM organizations ORDER BY organizations.id")
+    return render_template("platform.html", orgs=orgs)
 
 
 def valid_date(value):
@@ -461,7 +706,7 @@ def percent(value):
 
 
 @app.route("/admin")
-@login_required
+@org_admin_required
 def admin_home():
     org_id = current_org_id()
     today = org_today(org_id)
@@ -473,7 +718,7 @@ def admin_home():
 
 
 @app.route("/known")
-@login_required
+@org_admin_required
 def known():
     query = request.args.get("q", "").strip()[:80]
     sql = ("SELECT people.id, first_name, last_name, contact, "
@@ -496,7 +741,7 @@ def known():
 
 
 @app.route("/attendance.csv")
-@login_required
+@org_admin_required
 def export_attendance():
     org_id = current_org_id()
     selected = valid_date(request.args.get("date")) or org_today(org_id)
@@ -526,7 +771,7 @@ def selected_period():
 
 
 @app.route("/dashboard")
-@login_required
+@org_admin_required
 def dashboard():
     start, end, preset = selected_period()
     report = analytics.build_report(get_db(), current_org_id(), start, end)
@@ -538,7 +783,7 @@ def dashboard():
 
 
 @app.route("/dashboard.csv")
-@login_required
+@org_admin_required
 def export_dashboard():
     start, end, _ = selected_period()
     report = analytics.build_report(get_db(), current_org_id(), start, end)
@@ -553,7 +798,7 @@ def export_dashboard():
 
 
 @app.route("/person/<int:person_id>")
-@login_required
+@org_admin_required
 def person_detail(person_id):
     db = get_db()
     org_id = current_org_id()
@@ -594,7 +839,7 @@ def _grace(value, default=None):
 
 
 @app.route("/schedule", methods=["GET", "POST"])
-@login_required
+@org_admin_required
 def schedule():
     db = get_db()
     org_id = current_org_id()
@@ -637,7 +882,7 @@ def schedule():
 
 
 @app.route("/schedule/exceptions", methods=["POST"])
-@login_required
+@org_admin_required
 def add_schedule_exception():
     day = valid_date(request.form.get("date"))
     kind = request.form.get("kind")
@@ -663,7 +908,7 @@ def add_schedule_exception():
 
 
 @app.route("/schedule/exceptions/<day>/delete", methods=["POST"])
-@login_required
+@org_admin_required
 def delete_schedule_exception(day):
     parsed = valid_date(day)
     if parsed:
@@ -674,7 +919,7 @@ def delete_schedule_exception(day):
 
 
 @app.route("/person/<int:person_id>/edit", methods=["GET", "POST"])
-@login_required
+@org_admin_required
 def edit_person(person_id):
     org_id = current_org_id()
     person = get_db().execute("SELECT id, first_name, last_name, contact FROM people WHERE id = ? AND org_id = ?",
@@ -705,7 +950,7 @@ def edit_person(person_id):
 
 
 @app.route("/remove", methods=["GET", "POST"])
-@login_required
+@org_admin_required
 def remove():
     db = get_db()
     org_id = current_org_id()
@@ -731,7 +976,7 @@ def remove():
 
 
 @app.route("/privacy")
-@login_required
+@org_admin_required
 def privacy_page():
     action = request.args.get("action") or None
     if action not in privacy.AUDIT_ACTIONS:
@@ -757,7 +1002,7 @@ def privacy_page():
 
 
 @app.route("/register", methods=["GET", "POST"])
-@login_required
+@org_admin_required
 def register():
     if request.method == "GET":
         # A fresh visit starts a fresh capture; re-rendering after a form error keeps the samples.
@@ -811,7 +1056,7 @@ def register():
 
 
 @app.route("/register/status")
-@login_required
+@org_admin_required
 def register_status():
     enrollment = enrollments.get(session_token("enroll_token"))
     return jsonify(enrollment.status())
@@ -918,14 +1163,14 @@ def analyse_frame(token, make_processor):
 def attendance_frame():
     token = session_token("attendance_token")
     kiosk = kiosks.get(token)
-    payload, code = analyse_frame(token, lambda: make_attendance_processor(galleries.for_org(current_org_id()), kiosk))
+    payload, code = analyse_frame(token, lambda: make_attendance_processor(galleries.for_org(kiosk_org_id()), kiosk))
     payload["status"] = kiosk_status(kiosk)
     return jsonify(payload), code
 
 
 @app.route("/api/frames/register", methods=["POST"])
 def register_frame():
-    if not session.get("admin"):
+    if not is_org_admin():
         return jsonify(error="login", message="Log in again to continue registering."), 401
     token = session_token("enroll_token")
     enrollment = enrollments.get(token)
@@ -960,10 +1205,10 @@ def attendance_done():
 def video_feed(mode):
     if mode not in {"attendance", "register"}:
         return apology("Unknown camera mode.", 404)
-    if mode == "register" and not session.get("admin"):
+    if mode == "register" and not is_org_admin():
         return redirect(url_for("login", next=request.path))
     if mode == "attendance":
-        processor = make_attendance_processor(galleries.for_org(current_org_id()),
+        processor = make_attendance_processor(galleries.for_org(kiosk_org_id()),
                                               kiosks.get(session_token("attendance_token")))
     else:
         processor = make_registration_processor(galleries.for_org(current_org_id()),

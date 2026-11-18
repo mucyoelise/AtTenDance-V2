@@ -150,9 +150,9 @@ def test_privacy_page(admin, db, key):
     assert "1 of 1 encodings encrypted" in html
     assert "2 <span" in html and "registered before consent was recorded" in html
     assert "Blink" in html and "Forever" in html and "365 days" in html
-    assert "Admin logged in" in html
+    assert "Signed in" in html
     filtered = admin.get("/privacy?action=logout").get_data(as_text=True)
-    assert "Admin logged in" not in filtered.split("Audit log", 1)[1].split("</select>", 1)[1]
+    assert "Signed in" not in filtered.split("Audit log", 1)[1].split("</select>", 1)[1]
 
 
 def test_privacy_page_requires_admin(client):

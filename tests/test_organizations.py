@@ -10,7 +10,7 @@ import app as app_module
 import database
 import organizations
 import privacy
-from conftest import add_org, add_person, csrf_from, default_gallery, fake_encoding
+from conftest import add_org, add_person, csrf_from, default_gallery, fake_encoding, make_user, sign_in
 
 DEFAULT = database.DEFAULT_ORG_ID
 _open = []
@@ -79,7 +79,7 @@ def test_v4_database_moves_into_the_default_organization(tmp_path, monkeypatch):
     assert backup and connect(backup).execute("PRAGMA user_version").fetchone()[0] == 4
 
     conn = connect(path)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == database.SCHEMA_VERSION
     assert rows(conn, "SELECT id, status, timezone FROM organizations") == [(DEFAULT, "active", "Africa/Kigali")]
     # Every record keeps its id and data, now filed under the Default organization.
     assert rows(conn, "SELECT id, org_id, first_name, contact, created_at FROM people ORDER BY id") == [
@@ -105,11 +105,14 @@ def test_v4_database_moves_into_the_default_organization(tmp_path, monkeypatch):
     assert conn.execute("SELECT MAX(id) FROM attendance").fetchone()[0] == 44
 
 
-def test_upgraded_database_works_in_the_app(tmp_path, monkeypatch, admin):
+def test_upgraded_database_works_in_the_app(tmp_path, monkeypatch, client):
     path = str(tmp_path / "v4.db")
     make_v4_db(path)
     monkeypatch.setenv("ATTENDANCE_DB", path)
     monkeypatch.setattr(database, "_db", None)
+    make_user("admin@example.org", role="admin")
+    sign_in(client, "admin@example.org")
+    admin = client
     html = admin.get("/known").get_data(as_text=True)
     assert "Mucyo" in html and "Uwase" in html
     assert admin.get("/person/3").status_code == 200
