@@ -5,9 +5,14 @@ import cv2
 import numpy as np
 import pytest
 
-import recognition as rec
+from app.recognition import enrollment as enrollment_mod
+from app.recognition import gallery as gallery_mod
+from app.services import faces as faces_service
+from app.recognition import kiosk as kiosk_mod
+from app.recognition import pipeline as pipeline_mod
 from conftest import add_person, fake_encoding
-from myfunctions import Annotation, FrameAnalyzer, VideoCamera
+from app.recognition.camera import FrameAnalyzer, VideoCamera
+from app.recognition.pipeline import Annotation
 
 
 def vec(value):
@@ -23,7 +28,7 @@ def gallery_of(*people):
         for e in encodings:
             ids.append(person_id)
             rows.append(e)
-    return rec.FaceGallery(loader=lambda: (np.array(ids), np.array(rows) if rows else np.empty((0, 128)), names))
+    return gallery_mod.FaceGallery(loader=lambda: (np.array(ids), np.array(rows) if rows else np.empty((0, 128)), names))
 
 
 # ---------------------------------------------------------------- gallery
@@ -66,7 +71,7 @@ def test_gallery_caches_until_invalidated():
         calls.append(1)
         return np.array([1]), np.array([vec(0)]), {1: "A"}
 
-    g = rec.FaceGallery(loader=loader)
+    g = gallery_mod.FaceGallery(loader=loader)
     g.match(vec(0))
     g.match(vec(0))
     assert len(calls) == 1
@@ -79,31 +84,31 @@ def test_gallery_loads_from_database(db):
     enc1, enc2 = fake_encoding(1), fake_encoding(2)
     pid = add_person(db, "Elise", "Mucyo", "0781234567", enc1, enc2)
     db.execute("INSERT INTO face_encodings (person_id, encoding, created_at) VALUES (?, ?, 'x')", pid, b"bad")
-    ids, matrix, names = rec.FaceGallery(org_id=1).snapshot()
+    ids, matrix, names = faces_service.load_gallery(1)
     assert list(ids) == [pid, pid]
     assert matrix.shape == (2, 128)
     assert names == {pid: "Elise M."}
-    assert rec.FaceGallery(org_id=1).match(enc2).status == "known"
+    assert faces_service.galleries.for_org(1).match(enc2).status == "known"
 
 
 def test_display_name():
-    assert rec.display_name("Elise", "Mucyo") == "Elise M."
-    assert rec.display_name("Elise", "") == "Elise"
+    assert gallery_mod.display_name("Elise", "Mucyo") == "Elise M."
+    assert gallery_mod.display_name("Elise", "") == "Elise"
 
 
 # ---------------------------------------------------------------- kiosk
 
 def seen(*matches):
-    return [rec.FaceObservation(None, m) for m in matches]
+    return [kiosk_mod.FaceObservation(None, m) for m in matches]
 
 
 def known(pid=1, name="Ana U."):
-    return rec.Match("known", pid, name, 0.2)
+    return gallery_mod.Match("known", pid, name, 0.2)
 
 
 def test_check_in_needs_consecutive_agreement():
     recorded = []
-    kiosk = rec.KioskState(lambda pid: (recorded.append(pid) or "08:15:00", False))
+    kiosk = kiosk_mod.KioskState(lambda pid: (recorded.append(pid) or "08:15:00", False))
     assert kiosk.observe(seen(known()), now=1) == ["checking"]
     assert kiosk.observe(seen(known()), now=2) == ["checking"]
     assert recorded == []
@@ -116,32 +121,32 @@ def test_check_in_needs_consecutive_agreement():
 
 def test_interrupted_streak_starts_over():
     recorded = []
-    kiosk = rec.KioskState(lambda pid: (recorded.append(pid) or "08:15:00", False))
+    kiosk = kiosk_mod.KioskState(lambda pid: (recorded.append(pid) or "08:15:00", False))
     kiosk.observe(seen(known()), now=1)
     kiosk.observe(seen(known()), now=2)
-    kiosk.observe(seen(rec.Match("unknown")), now=3)
+    kiosk.observe(seen(gallery_mod.Match("unknown")), now=3)
     kiosk.observe(seen(known()), now=4)
     kiosk.observe(seen(known()), now=5)
     assert recorded == []
 
 
 def test_uncertain_frames_never_record():
-    kiosk = rec.KioskState(lambda pid: pytest.fail("should not record"))
+    kiosk = kiosk_mod.KioskState(lambda pid: pytest.fail("should not record"))
     for t in range(10):
-        kiosk.observe(seen(rec.Match("uncertain", 1, "A", 0.5)), now=t)
+        kiosk.observe(seen(gallery_mod.Match("uncertain", 1, "A", 0.5)), now=t)
     assert kiosk.status(now=9) == {"state": "uncertain"}
 
 
 def test_status_states_and_expiry():
-    kiosk = rec.KioskState(lambda pid: ("08:00:00", True))
+    kiosk = kiosk_mod.KioskState(lambda pid: ("08:00:00", True))
     assert kiosk.status(now=0) == {"state": "idle"}
-    kiosk.observe(seen(rec.Match("unknown")), now=1)
+    kiosk.observe(seen(gallery_mod.Match("unknown")), now=1)
     assert kiosk.status(now=1) == {"state": "unknown"}
-    assert kiosk.status(now=1 + rec.FACES_STALE_SECONDS + 1) == {"state": "idle"}
+    assert kiosk.status(now=1 + kiosk_mod.FACES_STALE_SECONDS + 1) == {"state": "idle"}
     for t in (10, 11, 12):
         kiosk.observe(seen(known()), now=t)
     assert kiosk.status(now=12)["already"] is True
-    later = 12 + rec.CONFIRMATION_SHOW_SECONDS + 1
+    later = 12 + kiosk_mod.CONFIRMATION_SHOW_SECONDS + 1
     assert kiosk.status(now=later) == {"state": "idle"}
     assert kiosk.recent_confirmation(120, now=later).person_id == 1
     assert kiosk.recent_confirmation(5, now=later) is None
@@ -149,10 +154,10 @@ def test_status_states_and_expiry():
 
 def test_attendance_processor_labels(monkeypatch):
     g = gallery_of((1, "Ana U.", [vec(0)]))
-    kiosk = rec.KioskState(lambda pid: ("08:00:00", False))
-    monkeypatch.setattr(rec, "detect_faces", lambda frame: (frame, [(10, 60, 60, 10), (10, 160, 60, 110)]))
-    monkeypatch.setattr(rec, "encode_faces", lambda rgb, locs, jitters=1: [vec(0), vec(0.2)])
-    process = rec.make_attendance_processor(g, kiosk)
+    kiosk = kiosk_mod.KioskState(lambda pid: ("08:00:00", False))
+    monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, [(10, 60, 60, 10), (10, 160, 60, 110)]))
+    monkeypatch.setattr(pipeline_mod, "encode_faces", lambda rgb, locs, jitters=1: [vec(0), vec(0.2)])
+    process = pipeline_mod.make_attendance_processor(g, kiosk)
     annotations = process(np.zeros((100, 200, 3), np.uint8))
     assert [a.label for a in annotations] == ["Ana U. ...", "Unknown"]
     process(np.zeros((100, 200, 3), np.uint8))
@@ -162,7 +167,7 @@ def test_attendance_processor_labels(monkeypatch):
 # ---------------------------------------------------------------- enrolment
 
 def offer_samples(enrollment, encodings, start=0.0):
-    return [enrollment.offer(1, encoding=e, existing=rec.Match("unknown"), now=start + i) for i, e in enumerate(encodings)]
+    return [enrollment.offer(1, encoding=e, existing=gallery_mod.Match("unknown"), now=start + i) for i, e in enumerate(encodings)]
 
 
 def distinct(n):
@@ -171,49 +176,49 @@ def distinct(n):
 
 
 def test_enrollment_collects_distinct_samples():
-    e = rec.Enrollment()
+    e = enrollment_mod.Enrollment()
     offer_samples(e, distinct(3))
     s = e.status()
     assert s["samples"] == 3 and s["ready"] is True and s["duplicate"] is None
-    assert s["message"] == rec.ENROLL_PROMPTS[3]
+    assert s["message"] == enrollment_mod.ENROLL_PROMPTS[3]
 
 
 def test_enrollment_stops_at_target():
-    e = rec.Enrollment()
-    offer_samples(e, distinct(rec.ENROLL_TARGET_SAMPLES + 2))
-    assert e.status()["samples"] == rec.ENROLL_TARGET_SAMPLES
-    assert len(e.samples()) == rec.ENROLL_TARGET_SAMPLES
+    e = enrollment_mod.Enrollment()
+    offer_samples(e, distinct(enrollment_mod.ENROLL_TARGET_SAMPLES + 2))
+    assert e.status()["samples"] == enrollment_mod.ENROLL_TARGET_SAMPLES
+    assert len(e.samples()) == enrollment_mod.ENROLL_TARGET_SAMPLES
 
 
 def test_enrollment_ignores_near_identical_and_too_fast_samples():
-    e = rec.Enrollment()
+    e = enrollment_mod.Enrollment()
     first, different = distinct(2)
     e.offer(1, encoding=first, now=0)
     e.offer(1, encoding=first + 0.0001, now=5)                      # too similar
     assert e.status()["samples"] == 1
-    assert e.status()["message"] == rec.ENROLL_PROMPTS[1]
-    e.offer(1, encoding=different, now=5 + rec.ENROLL_MIN_INTERVAL / 10)  # distinct but soon after
+    assert e.status()["message"] == enrollment_mod.ENROLL_PROMPTS[1]
+    e.offer(1, encoding=different, now=5 + enrollment_mod.ENROLL_MIN_INTERVAL / 10)  # distinct but soon after
     assert e.status()["samples"] == 2, "interval counts from the last *accepted* sample"
     e.offer(1, encoding=different + np.eye(128)[50] * 0.1, now=5.1)  # distinct, too soon after #2
     assert e.status()["samples"] == 2
 
 
 def test_enrollment_restarts_when_a_different_face_appears():
-    e = rec.Enrollment()
+    e = enrollment_mod.Enrollment()
     offer_samples(e, distinct(2))
-    e.offer(1, encoding=fake_encoding(99) + 5, existing=rec.Match("unknown"), now=10)
+    e.offer(1, encoding=fake_encoding(99) + 5, existing=gallery_mod.Match("unknown"), now=10)
     assert e.status()["samples"] == 1
 
 
 def test_enrollment_flags_registered_face():
-    e = rec.Enrollment()
-    e.offer(1, encoding=fake_encoding(1), existing=rec.Match("known", 3, "Ana U.", 0.2), now=0)
+    e = enrollment_mod.Enrollment()
+    e.offer(1, encoding=fake_encoding(1), existing=gallery_mod.Match("known", 3, "Ana U.", 0.2), now=0)
     s = e.status()
     assert s["duplicate"] == "Ana U." and s["ready"] is False and "already registered" in s["message"]
 
 
 def test_enrollment_reports_problems_without_capturing():
-    e = rec.Enrollment()
+    e = enrollment_mod.Enrollment()
     assert e.offer(0) == "issue"
     assert e.offer(2) == "issue" and "one person" in e.status()["message"]
     assert e.offer(1, issue="Move closer to the camera") == "issue"
@@ -224,30 +229,30 @@ def test_enrollment_reports_problems_without_capturing():
 
 def test_quality_checks():
     textured = np.random.default_rng(0).integers(60, 200, (300, 300, 3), dtype=np.uint8)
-    assert rec.quality_issue(textured, (50, 250, 250, 50)) is None
-    assert "closer" in rec.quality_issue(textured, (50, 100, 100, 50))
-    assert "dark" in rec.quality_issue(np.full((300, 300, 3), 10, np.uint8), (50, 250, 250, 50))
-    assert "bright" in rec.quality_issue(np.full((300, 300, 3), 250, np.uint8), (50, 250, 250, 50))
-    assert "blurry" in rec.quality_issue(np.full((300, 300, 3), 128, np.uint8), (50, 250, 250, 50))
+    assert pipeline_mod.quality_issue(textured, (50, 250, 250, 50)) is None
+    assert "closer" in pipeline_mod.quality_issue(textured, (50, 100, 100, 50))
+    assert "dark" in pipeline_mod.quality_issue(np.full((300, 300, 3), 10, np.uint8), (50, 250, 250, 50))
+    assert "bright" in pipeline_mod.quality_issue(np.full((300, 300, 3), 250, np.uint8), (50, 250, 250, 50))
+    assert "blurry" in pipeline_mod.quality_issue(np.full((300, 300, 3), 128, np.uint8), (50, 250, 250, 50))
 
 
 def test_registration_processor(monkeypatch):
     g = gallery_of()
-    e = rec.Enrollment()
+    e = enrollment_mod.Enrollment()
     textured = np.random.default_rng(0).integers(60, 200, (300, 300, 3), dtype=np.uint8)
-    monkeypatch.setattr(rec, "detect_faces", lambda frame: (frame, [(50, 250, 250, 50)]))
-    monkeypatch.setattr(rec, "encode_faces", lambda rgb, locs, jitters=1: [fake_encoding(5)])
-    annotations = rec.make_registration_processor(g, e)(textured)
+    monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, [(50, 250, 250, 50)]))
+    monkeypatch.setattr(pipeline_mod, "encode_faces", lambda rgb, locs, jitters=1: [fake_encoding(5)])
+    annotations = pipeline_mod.make_registration_processor(g, e)(textured)
     assert annotations[0].label == "Captured 1/5"
-    monkeypatch.setattr(rec, "detect_faces", lambda frame: (frame, []))
-    assert rec.make_registration_processor(g, e)(textured) == []
+    monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, []))
+    assert pipeline_mod.make_registration_processor(g, e)(textured) == []
     assert e.status()["message"] == "Look at the camera"
 
 
 def test_session_registry_expires_idle_entries(monkeypatch):
     clock = [0.0]
-    monkeypatch.setattr(rec.time, "monotonic", lambda: clock[0])
-    registry = rec.SessionRegistry(rec.Enrollment, ttl_seconds=10)
+    monkeypatch.setattr(kiosk_mod.time, "monotonic", lambda: clock[0])
+    registry = kiosk_mod.SessionRegistry(enrollment_mod.Enrollment, ttl_seconds=10)
     first = registry.get("a")
     assert registry.get("a") is first
     assert registry.get("missing", create=False) is None

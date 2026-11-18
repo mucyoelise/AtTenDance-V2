@@ -3,20 +3,22 @@ import sqlite3
 
 import pytest
 
-import accounts
-import app as app_module
-import database
-import privacy
+from app.services import accounts
+from app.services import privacy
+from app.models import db as db_module
+from app.models import migrations
+from app.security import throttle
+from conftest import flask_app
 from conftest import (ACCOUNT_PASSWORD, PASSWORD, add_org, add_person, csrf_from, fake_encoding,
                       make_user, sign_in)
 
-DEFAULT = database.DEFAULT_ORG_ID
+DEFAULT = db_module.DEFAULT_ORG_ID
 ADMIN_PAGES = ["/admin", "/known", "/dashboard", "/schedule", "/privacy", "/register", "/remove",
                "/attendance.csv", "/dashboard.csv"]
 
 
 def session_id(client):
-    cookie = client.get_cookie(app_module.app.config["SESSION_COOKIE_NAME"])
+    cookie = client.get_cookie(flask_app.config["SESSION_COOKIE_NAME"])
     return cookie.value if cookie else None
 
 
@@ -25,7 +27,7 @@ def session_id(client):
 def test_v5_database_gains_accounts(tmp_path):
     path = str(tmp_path / "v5.db")
     conn = sqlite3.connect(path)
-    conn.executescript(database._V5_SCHEMA)
+    conn.executescript(migrations._V5_SCHEMA)
     conn.execute("INSERT INTO organizations (id, name, slug, status, timezone, created_at) "
                  "VALUES (1, 'Default organization', 'default', 'active', 'UTC', '2026-11-18T08:00:00')")
     conn.execute("INSERT INTO people (id, org_id, first_name, last_name) VALUES (5, 1, 'Ana', 'Uwase')")
@@ -34,10 +36,10 @@ def test_v5_database_gains_accounts(tmp_path):
     conn.commit()
     conn.close()
 
-    assert database.init_db(path), "the upgrade makes a backup"
+    assert migrations.init_db(path), "the upgrade makes a backup"
     conn = sqlite3.connect(path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == database.SCHEMA_VERSION
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == migrations.SCHEMA_VERSION
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert {"users", "memberships"} <= tables
         assert conn.execute("SELECT action, org_id, user_id FROM audit_log").fetchall() == [("login", 1, None)]
@@ -127,7 +129,7 @@ def test_sign_in_starts_a_new_session(client, db):
 
 def test_one_account_is_locked_after_failures_from_many_addresses(client, db):
     make_user("ana@example.org", role="admin")
-    for n in range(app_module.LOGIN_MAX_FAILURES):
+    for n in range(throttle.LOGIN_MAX_FAILURES):
         sign_in(client, "ana@example.org", "wrong password!", environ_base={"REMOTE_ADDR": f"198.51.100.{n}"})
     locked = sign_in(client, "ana@example.org", environ_base={"REMOTE_ADDR": "198.51.100.200"})
     assert locked.status_code == 429
@@ -144,7 +146,7 @@ def test_sign_in_is_audited_with_the_user(client, db):
     assert (entry["actor"], entry["user_id"], entry["user_email"], entry["org_id"]) == (
         "admin", user_id, "ana@example.org", DEFAULT)
     assert "ana@example.org" in client.get("/privacy").get_data(as_text=True)
-    sign_in(app_module.app.test_client(), "ana@example.org", "wrong password!")
+    sign_in(flask_app.test_client(), "ana@example.org", "wrong password!")
     failed = privacy.audit_entries(DEFAULT, "login_failed")[0]
     assert failed["details"] == {"email": "ana@example.org"} and failed["user_id"] is None
 
@@ -217,7 +219,7 @@ def test_role_and_account_changes_apply_on_the_next_request(admin, db):
 
 def test_changing_password_signs_out_other_sessions(db):
     make_user("ana@example.org", role="admin")
-    first, second = app_module.app.test_client(), app_module.app.test_client()
+    first, second = flask_app.test_client(), flask_app.test_client()
     sign_in(first, "ana@example.org")
     sign_in(second, "ana@example.org")
 
@@ -239,11 +241,11 @@ def test_changing_password_signs_out_other_sessions(db):
 
 def test_setup_mode_ends_when_the_owner_account_exists(legacy_admin, db):
     assert legacy_admin.get("/known").status_code == 200
-    assert "Setup mode" in app_module.app.test_client().get("/login").get_data(as_text=True)
+    assert "Setup mode" in flask_app.test_client().get("/login").get_data(as_text=True)
     make_user("owner@example.org", owner=True)
     response = legacy_admin.get("/known")
     assert response.status_code == 302, "the ADMIN_PASSWORD session is signed out"
-    fresh = app_module.app.test_client()
+    fresh = flask_app.test_client()
     attempt = fresh.post("/login", data={"password": PASSWORD, "csrf_token": csrf_from(fresh)})
     assert attempt.status_code == 200 and "not correct" in attempt.get_data(as_text=True)
     assert "Setup mode" not in fresh.get("/login").get_data(as_text=True)
@@ -265,7 +267,7 @@ def test_accounts_still_sign_in_without_admin_password(client, db, monkeypatch):
 # ---------------------------------------------------------------- command line
 
 def run(*args, input=None):
-    return app_module.app.test_cli_runner().invoke(args=list(args), input=input)
+    return flask_app.test_cli_runner().invoke(args=list(args), input=input)
 
 
 def test_create_owner_and_admin_commands(db):
@@ -308,7 +310,7 @@ def test_reset_password_command_signs_out_sessions(client, db):
 
 
 def test_failure_tracking_is_bounded(client, monkeypatch):
-    monkeypatch.setattr(app_module, "LOGIN_TRACKED_KEYS", 5)
+    monkeypatch.setattr(throttle, "LOGIN_TRACKED_KEYS", 5)
     for n in range(12):
         sign_in(client, f"made-up-{n}@example.org", "wrong password!")
-    assert len(app_module._login_failures) <= 5
+    assert len(throttle._login_failures) <= 5

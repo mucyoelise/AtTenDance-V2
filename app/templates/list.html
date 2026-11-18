@@ -1,0 +1,80 @@
+{% extends "layout.html" %}
+
+{% block title %}Known People{% endblock %}
+
+{% block main %}
+<div class="list-card">
+  <div class="list-header">
+    <h3 class="mb-0">Known People</h3>
+    {% if total %}
+      <span class="badge rounded-pill count-badge">{{ people|length }}{% if query %} of {{ total }}{% endif %}</span>
+    {% endif %}
+  </div>
+
+  {% if total %}
+  <form class="filter-bar" method="get" role="search">
+    <div class="filter-field filter-field--grow">
+      <label class="form-label mb-0" for="q">Search</label>
+      <input id="q" class="form-control" type="search" name="q" value="{{ query }}"
+             placeholder="Name or phone number" maxlength="80" autocomplete="off">
+    </div>
+    <div class="filter-buttons">
+      <button class="btn" type="submit">Search</button>
+      {% if query %}<a class="btn btn-outline" href="{{ url_for('people.known') }}">Clear</a>{% endif %}
+    </div>
+  </form>
+  {% endif %}
+
+  {% if people %}
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead>
+          <tr>
+            <th scope="col" class="text-center">#</th>
+            <th scope="col">First Name</th>
+            <th scope="col">Last Name</th>
+            <th scope="col">Phone Number</th>
+            <th scope="col">Last seen</th>
+            <th scope="col">Consent</th>
+            <th scope="col" class="text-center">Face samples</th>
+            <th scope="col" class="text-center">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for person in people %}
+            <tr>
+              <th scope="row" class="text-center">{{ loop.index }}</th>
+              <td><a class="person-link" href="{{ url_for('people.person_detail', person_id=person.id) }}">{{ person.first_name }}</a></td>
+              <td><a class="person-link" href="{{ url_for('people.person_detail', person_id=person.id) }}">{{ person.last_name }}</a></td>
+              <td>{{ person.contact or '—' }}</td>
+              <td class="text-nowrap">{{ person.last_seen or '—' }}</td>
+              <td>{% if person.consent_at %}{{ person.consent_at[:10] }}{% else %}<span class="text-muted">Not recorded</span>{% endif %}</td>
+              <td class="text-center">{{ person.samples }}</td>
+              <td class="text-center text-nowrap">
+                <a class="table-action" href="{{ url_for('people.person_detail', person_id=person.id) }}">View</a>
+                <a class="table-action" href="{{ url_for('people.edit_person', person_id=person.id) }}">Edit</a>
+                <a class="table-action table-action--danger" href="{{ url_for('people.remove', person_id=person.id) }}">Remove</a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% elif query %}
+    <div class="empty-state">
+      <p class="mb-1"><strong>No one matches “{{ query }}”</strong></p>
+      <small>Try part of a first name, last name or phone number.</small>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <p class="mb-1"><strong>No one registered yet</strong></p>
+      <small>The list of known people will appear here once you register someone.</small>
+    </div>
+  {% endif %}
+
+  <div class="list-actions">
+    <a class="btn" href="{{ url_for('people.register') }}">Register</a>
+    <a class="btn btn-outline" href="{{ url_for('kiosk.attendance_page') }}">Mark Attendance</a>
+  </div>
+</div>
+{% endblock %}

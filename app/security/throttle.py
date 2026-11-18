@@ -1,0 +1,63 @@
+"""Slowing down password guessing: failed sign-ins per client address and per email.
+
+Kept in memory, so the count resets when the app restarts (the app runs as a
+single process; see deploy/gunicorn.conf.py).
+"""
+import threading
+import time
+
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
+# Most addresses and emails whose failures are remembered at once.
+LOGIN_TRACKED_KEYS = 10_000
+_login_failures = {}
+_login_lock = threading.Lock()
+
+
+def keys_for(client, email):
+    """Failures are limited per address and per account, so guessing one
+    account's password from many addresses is slowed down too."""
+    return [client] + ([f"email:{email}"] if email else [])
+
+
+def _recent_failures(key):
+    cutoff = time.monotonic() - LOGIN_WINDOW_SECONDS
+    attempts = [t for t in _login_failures.get(key, []) if t > cutoff]
+    if attempts:
+        _login_failures[key] = attempts
+    else:
+        _login_failures.pop(key, None)
+    return attempts
+
+
+def is_locked(keys):
+    with _login_lock:
+        return any(len(_recent_failures(key)) >= LOGIN_MAX_FAILURES for key in keys)
+
+
+def record_failure(keys):
+    """Count one failed attempt. Returns True if this attempt reached the limit."""
+    with _login_lock:
+        if len(_login_failures) >= LOGIN_TRACKED_KEYS:
+            # Made-up emails must not grow this table without limit.
+            for key in list(_login_failures):
+                _recent_failures(key)
+            while len(_login_failures) >= LOGIN_TRACKED_KEYS:
+                _login_failures.pop(next(iter(_login_failures)))
+        locked = False
+        for key in keys:
+            failures = _login_failures.setdefault(key, [])
+            failures.append(time.monotonic())
+            locked = locked or len(failures) == LOGIN_MAX_FAILURES
+        return locked
+
+
+def clear(keys):
+    with _login_lock:
+        for key in keys:
+            _login_failures.pop(key, None)
+
+
+def reset():
+    with _login_lock:
+        _login_failures.clear()

@@ -8,5 +8,5 @@ attendance.db*
 flask_session
 certs
 tests
-deploy
+deploy/Caddyfile
 docker-compose.yml

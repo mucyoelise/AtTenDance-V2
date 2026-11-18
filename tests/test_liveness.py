@@ -3,8 +3,10 @@ import random
 import numpy as np
 import pytest
 
-import liveness as lv
-import recognition as rec
+from app.recognition import gallery as gallery_mod
+from app.recognition import kiosk as kiosk_mod
+from app.recognition import liveness as lv
+from app.recognition import pipeline as pipeline_mod
 
 OPEN = lv.FaceSignals(ear=0.30, yaw=0.0)
 HALF = lv.FaceSignals(ear=0.25, yaw=0.0)
@@ -106,14 +108,14 @@ def test_challenge_factory():
 # ---------------------------------------------------------------- kiosk with liveness
 
 def person(pid=1, name="Ana U."):
-    return rec.Match("known", pid, name, 0.2)
+    return gallery_mod.Match("known", pid, name, 0.2)
 
 
 BOX = (100, 300, 300, 100)
 
 
 def face(match=None, signals=OPEN, box=BOX):
-    return rec.FaceObservation(box, match or person(), signals)
+    return kiosk_mod.FaceObservation(box, match or person(), signals)
 
 
 def kiosk(steps=(lv.BLINK,), failures=None):
@@ -123,13 +125,13 @@ def kiosk(steps=(lv.BLINK,), failures=None):
         recorded.append(pid)
         return "08:15:00", False
 
-    k = rec.KioskState(record, challenges=lambda: list(steps),
+    k = kiosk_mod.KioskState(record, challenges=lambda: list(steps),
                        on_liveness_failed=(failures.append if failures is not None else None))
     return k, recorded
 
 
 def identify(k, start=0):
-    for i in range(rec.CONFIRM_FRAMES):
+    for i in range(kiosk_mod.CONFIRM_FRAMES):
         state = k.observe([face()], now=start + i * 0.2)
     return state
 
@@ -166,10 +168,10 @@ def test_photo_is_never_recorded_and_failures_are_reported():
 def test_uncertain_frames_during_the_challenge_keep_tracking():
     k, recorded = kiosk()
     identify(k)
-    blurry = rec.Match("uncertain", 1, "Ana U.", 0.5)
+    blurry = gallery_mod.Match("uncertain", 1, "Ana U.", 0.5)
     k.observe([face(signals=OPEN)], now=1.0)
     k.observe([face(blurry, signals=SHUT)], now=1.2)   # closed eyes may lower confidence
-    k.observe([face(rec.Match("unknown"), signals=OPEN)], now=1.4)
+    k.observe([face(gallery_mod.Match("unknown"), signals=OPEN)], now=1.4)
     assert recorded == [1]
 
 
@@ -205,7 +207,7 @@ def test_losing_the_face_for_long_restarts_the_check():
     identify(k2)
     k2.observe([face(signals=OPEN)], now=1.0)
     k2.observe([face(signals=SHUT)], now=1.2)
-    k2.observe([face(signals=OPEN)], now=1.2 + rec.TRACK_LOST_SECONDS + 0.5)
+    k2.observe([face(signals=OPEN)], now=1.2 + kiosk_mod.TRACK_LOST_SECONDS + 0.5)
     assert recorded2 == []
 
 
@@ -230,26 +232,26 @@ def test_head_turn_challenge():
 
 
 def test_box_overlap():
-    assert rec.box_overlap((0, 10, 10, 0), (0, 10, 10, 0)) == 1
-    assert rec.box_overlap((0, 10, 10, 0), (0, 30, 10, 20)) == 0
-    assert rec.box_overlap(None, (0, 1, 1, 0)) == 1
+    assert kiosk_mod.box_overlap((0, 10, 10, 0), (0, 10, 10, 0)) == 1
+    assert kiosk_mod.box_overlap((0, 10, 10, 0), (0, 30, 10, 20)) == 0
+    assert kiosk_mod.box_overlap(None, (0, 1, 1, 0)) == 1
 
 
 def test_processor_uses_landmarks_only_for_a_single_face(monkeypatch):
-    gallery = rec.FaceGallery(loader=lambda: (np.array([1]), np.array([np.zeros(128)]), {1: "Ana U."}))
+    gallery = gallery_mod.FaceGallery(loader=lambda: (np.array([1]), np.array([np.zeros(128)]), {1: "Ana U."}))
     k, _ = kiosk()
     calls = []
-    monkeypatch.setattr(rec, "detect_faces", lambda frame: (frame, [BOX]))
-    monkeypatch.setattr(rec, "encode_faces", lambda rgb, locs, jitters=1: [np.zeros(128)] * len(locs))
-    monkeypatch.setattr(rec, "face_landmarks", lambda rgb, locs: calls.append(locs) or [
+    monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, [BOX]))
+    monkeypatch.setattr(pipeline_mod, "encode_faces", lambda rgb, locs, jitters=1: [np.zeros(128)] * len(locs))
+    monkeypatch.setattr(pipeline_mod, "face_landmarks", lambda rgb, locs: calls.append(locs) or [
         {"left_eye": eye(1.5, 0), "right_eye": eye(1.5, 40), "nose_tip": [(25, 20)]}])
-    process = rec.make_attendance_processor(gallery, k)
+    process = pipeline_mod.make_attendance_processor(gallery, k)
     frame = np.zeros((400, 400, 3), np.uint8)
-    labels = [process(frame)[0].label for _ in range(rec.CONFIRM_FRAMES)]
+    labels = [process(frame)[0].label for _ in range(kiosk_mod.CONFIRM_FRAMES)]
     assert labels[-1] == "Ana U.: blink"
-    assert len(calls) == rec.CONFIRM_FRAMES
+    assert len(calls) == kiosk_mod.CONFIRM_FRAMES
 
-    monkeypatch.setattr(rec, "detect_faces", lambda frame: (frame, [BOX, (100, 700, 300, 500)]))
+    monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, [BOX, (100, 700, 300, 500)]))
     calls.clear()
     assert [a.label for a in process(frame)] == ["One person at a time"] * 2
     assert calls == []

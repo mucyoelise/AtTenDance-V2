@@ -1,0 +1,105 @@
+{% extends "layout.html" %}
+
+{% block title %}Register{% endblock %}
+
+{% from "_macros.html" import camera_view %}
+
+{% block main %}
+<form class="register-card" action="{{ url_for('people.register') }}" method="post">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h3 class="form-title">Register a person</h3>
+
+  <div class="register-grid">
+
+    <div class="register-camera">
+      <div class="camera-frame">
+        {{ camera_view("register", "Live camera preview") }}
+      </div>
+
+      <div class="enroll-progress" aria-live="polite">
+        <div class="enroll-progress__bar" role="progressbar" aria-label="Face samples captured"
+             aria-valuemin="0" aria-valuemax="5" aria-valuenow="0">
+          <span id="enroll-fill" style="width: 0%"></span>
+        </div>
+        <p class="enroll-progress__text">
+          <strong id="enroll-count">0 of 5</strong> face samples
+          <span id="enroll-message" data-state="idle">Look at the camera</span>
+        </p>
+      </div>
+
+      <div class="consent-box">
+        <p class="consent-text">{{ consent.CONSENT_TEXT }}</p>
+        <input type="hidden" name="consent_version" value="{{ consent.CONSENT_VERSION }}">
+        <label class="consent-check" for="consent">
+          <input type="checkbox" id="consent" name="consent" value="yes" required>
+          <span>{{ consent.CONSENT_STATEMENT }}</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="register-fields text-start">
+      <div class="mb-3">
+        <label class="form-label" for="l_name">Last name</label>
+        <input class="form-control" id="l_name" name="l_name" type="text"
+               maxlength="80" autocomplete="off" autofocus required value="{{ form.l_name }}">
+      </div>
+
+      <div class="mb-3">
+        <label class="form-label" for="f_name">First name</label>
+        <input class="form-control" id="f_name" name="f_name" type="text"
+               maxlength="80" autocomplete="off" required value="{{ form.f_name }}">
+      </div>
+
+      <div class="mb-3">
+        <label class="form-label" for="contact">Phone number</label>
+        <input class="form-control" id="contact" name="contact" type="tel"
+               inputmode="numeric" pattern="[0-9]+" autocomplete="off" required value="{{ form.contact }}">
+        <div class="form-text">Digits only.</div>
+      </div>
+
+      <div class="form-actions">
+        <button class="btn" id="register-submit" type="submit">Register</button>
+      </div>
+      <p class="form-text" id="register-hint"></p>
+    </div>
+
+  </div>
+</form>
+
+<script>
+(() => {
+  const fill = document.getElementById("enroll-fill");
+  const bar = fill.parentElement;
+  const count = document.getElementById("enroll-count");
+  const message = document.getElementById("enroll-message");
+  const submit = document.getElementById("register-submit");
+  const hint = document.getElementById("register-hint");
+  function show(s) {
+    fill.style.width = `${Math.min(100, 100 * s.samples / s.target)}%`;
+    bar.setAttribute("aria-valuemax", s.target);
+    bar.setAttribute("aria-valuenow", s.samples);
+    count.textContent = `${s.samples} of ${s.target}`;
+    message.textContent = s.message;
+    message.dataset.state = s.duplicate ? "error" : (s.ready ? "ready" : "idle");
+    submit.disabled = !s.ready;
+    hint.textContent = s.ready ? "" : (s.duplicate
+      ? "This face is already registered."
+      : `At least ${s.minimum} samples are needed before registering.`);
+  }
+  const live = document.querySelector("[data-browser-camera]");
+  if (live) {
+    // Browser camera: every analysed frame comes back with the capture progress.
+    live.addEventListener("camera-status", (event) => show(event.detail));
+    return;
+  }
+  async function poll() {
+    try {
+      const response = await fetch("{{ url_for('people.register_status') }}", {cache: "no-store"});
+      if (response.ok) show(await response.json());
+    } catch (_) { /* retry below */ }
+    setTimeout(poll, 600);
+  }
+  poll();
+})();
+</script>
+{% endblock %}

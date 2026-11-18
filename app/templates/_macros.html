@@ -1,0 +1,80 @@
+{# Shared pieces for the admin pages. Status colours always come with an icon and a label. #}
+
+{% macro status_badge(status, minutes_late=0) -%}
+  <span class="status status--{{ status }}"><span class="status__icon" aria-hidden="true">{{ {"on_time": "✓", "present": "✓", "late": "!", "absent": "×", "pending": "…", "at_risk": "!", "ok": "✓"}[status] }}</span>{{ status|status_label(minutes_late) }}</span>
+{%- endmacro %}
+
+{% macro stat_tile(label, value, note=None, hero=False) -%}
+  <div class="stat-tile{% if hero %} stat-tile--hero{% endif %}">
+    <div class="stat-tile__label">{{ label }}</div>
+    <div class="stat-tile__value">{{ value }}</div>
+    {% if note %}<div class="stat-tile__note">{{ note }}</div>{% endif %}
+  </div>
+{%- endmacro %}
+
+{% macro meter(rate) -%}
+  {% if rate is none %}<span class="text-muted">—</span>{% else %}
+  <span class="meter" role="img" aria-label="{{ rate|percent }}">
+    <span class="meter__track"><span class="meter__fill" style="width: {{ '%.1f'|format(rate * 100) }}%"></span></span>
+    <span class="meter__value">{{ rate|percent }}</span>
+  </span>
+  {% endif %}
+{%- endmacro %}
+
+{#
+  Single-series column chart. chart comes from analytics.column_chart();
+  tips is one tooltip string per bar; ticks is [(value, label)] for the y axis;
+  x_labels is [(index, label)] for the bars to label underneath.
+#}
+{% macro column_chart(chart, tips, ticks, x_labels, title, faded=()) -%}
+  {% set left = 40 %}{% set bottom = 22 %}{% set top_pad = 6 %}
+  {% set width = chart.width + left + 4 %}{% set height = chart.height + bottom + top_pad %}
+  <svg class="chart" viewBox="0 0 {{ width }} {{ height }}" style="max-width: {{ width }}px"
+       role="group" aria-label="{{ title }}" preserveAspectRatio="xMinYMin meet">
+    <g transform="translate({{ left }}, {{ top_pad }})">
+      {% for value, label in ticks %}
+        {% set y = chart.height - chart.height * value / chart.top %}
+        <line class="chart__grid{% if value == 0 %} chart__baseline{% endif %}" x1="0" x2="{{ chart.width }}" y1="{{ y }}" y2="{{ y }}"></line>
+        <text class="chart__tick" x="-6" y="{{ y }}" text-anchor="end" dominant-baseline="middle">{{ label }}</text>
+      {% endfor %}
+      {% for bar in chart.bars %}
+        <g class="chart__hit{% if loop.index0 in faded %} chart__hit--faded{% endif %}" tabindex="0" data-tip="{{ tips[loop.index0] }}" aria-label="{{ tips[loop.index0] }}">
+          <rect class="chart__target" x="{{ bar.x - (chart.band - bar.w) / 2 }}" y="0" width="{{ chart.band }}" height="{{ chart.height }}"></rect>
+          {% if bar.h > 0 %}
+            {% set r = [4, bar.w / 2, bar.h]|min %}
+            <path class="chart__bar" d="M{{ bar.x }},{{ chart.height }} V{{ bar.y + r }} Q{{ bar.x }},{{ bar.y }} {{ bar.x + r }},{{ bar.y }} H{{ bar.x + bar.w - r }} Q{{ bar.x + bar.w }},{{ bar.y }} {{ bar.x + bar.w }},{{ bar.y + r }} V{{ chart.height }} Z"></path>
+          {% endif %}
+        </g>
+      {% endfor %}
+      {% for index, label in x_labels %}
+        {% set bar = chart.bars[index] %}
+        <text class="chart__tick" x="{{ bar.x + bar.w / 2 }}" y="{{ chart.height + 15 }}"
+              text-anchor="{{ 'start' if loop.first and x_labels|length > 2 else ('end' if loop.last and x_labels|length > 2 else 'middle') }}">{{ label }}</text>
+      {% endfor %}
+    </g>
+  </svg>
+{%- endmacro %}
+
+{#
+  Camera view for the kiosk and registration pages. With CAMERA_SOURCE=browser
+  this is the device's own camera (static/camera.js sends frames for analysis);
+  with CAMERA_SOURCE=server it is the server webcam's MJPEG stream.
+#}
+{% macro camera_view(mode, alt) -%}
+  {% if camera_source() == "browser" %}
+    <div class="camera-live" data-browser-camera
+         data-endpoint="{{ url_for('kiosk.attendance_frame' if mode == 'attendance' else 'kiosk.register_frame') }}"
+         data-csrf="{{ csrf_token() }}">
+      <video class="webcam camera-live__video" playsinline muted aria-label="{{ alt }}"></video>
+      <canvas class="camera-live__overlay" aria-hidden="true"></canvas>
+    </div>
+    <p id="camera-error" class="camera-error" role="alert" hidden></p>
+    <script src="{{ url_for('static', filename='camera.js') }}" defer></script>
+  {% else %}
+    <img src="{{ url_for('kiosk.video_feed', mode=mode) }}" alt="{{ alt }}" class="webcam"
+         onerror="this.hidden=true; document.getElementById('camera-error').hidden=false;">
+    <p id="camera-error" class="camera-error" hidden>
+      The camera could not start. Check that it is connected and available to the computer running AtTenDance.
+    </p>
+  {% endif %}
+{%- endmacro %}
