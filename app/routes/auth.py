@@ -7,9 +7,9 @@ from app.messages import notify
 from app.security import throttle
 from app import config
 from app.security import sessions
-from app.security.auth import (account_required, active_membership, is_org_admin, is_platform_owner, log_event,
-                               mark_recently_authenticated, sign_in, sign_out)
-from app.services import accounts, members, people
+from app.security.auth import (account_required, active_membership, current_user, is_org_admin, is_platform_owner,
+                               log_event, mark_recently_authenticated, sign_in, sign_out)
+from app.services import accounts, members, notifications, people, registration
 from app.services import organizations as orgs
 
 
@@ -157,6 +157,33 @@ def revoke_other_sessions():
 @bp.route("/account", methods=["GET", "POST"])
 @account_required
 def account():
+    if request.method == "POST" and request.form.get("action") == "name":
+        try:
+            accounts.change_name(g.user["id"], request.form.get("name", ""))
+        except accounts.AccountError as error:
+            flash(str(error), "danger")
+        else:
+            log_event("name_changed")
+            flash("Your name has been updated.")
+        return redirect(url_for("auth.account"))
+    if request.method == "POST" and request.form.get("action") == "email":
+        matches = password_matches(g.user, request.form.get("current_password", "")[:accounts.PASSWORD_MAX_LENGTH + 1])
+        if matches is None:
+            flash("Too many failed attempts. Wait 15 minutes and try again.", "danger")
+        elif not matches:
+            flash("Your current password was not correct.", "danger")
+        elif not throttle.allow("email-change", g.user["id"], 3, 60 * 60):
+            flash("Too many email changes asked for. Try again in an hour.", "danger")
+        else:
+            try:
+                registration.request_email_change(g.user, request.form.get("new_email", ""))
+            except accounts.AccountError as error:
+                flash(str(error), "danger")
+            else:
+                mark_recently_authenticated()
+                log_event("email_change_requested")
+                flash("We sent a confirmation link to the new address. Your email changes once you open it.")
+        return redirect(url_for("auth.account"))
     if request.method == "POST":
         current = request.form.get("current_password", "")[:accounts.PASSWORD_MAX_LENGTH + 1]
         new = request.form.get("new_password", "")
@@ -178,6 +205,7 @@ def account():
                 signed_out = sessions.revoke_all(g.user["id"], keep_current=True)
                 mark_recently_authenticated()
                 log_event("password_changed", other_sessions_ended=signed_out)
+                notifications.password_changed(accounts.get_user(g.user["id"]))
                 flash("Password changed. Your other sessions have been signed out.")
                 return redirect(url_for("auth.account"))
     org_request = None if g.membership or g.user["is_platform_owner"] else orgs.latest_request_by(g.user["id"])
@@ -186,3 +214,113 @@ def account():
     return render_template("account.html", user=g.user, membership=g.membership, org_request=org_request,
                            can_request=orgs.can_request(g.user), can_join=members.can_join(g.user),
                            active=active is not None, person=person, min_length=accounts.PASSWORD_MIN_LENGTH)
+
+
+# ---------------------------------------------------------------- sign-up and verification
+
+@bp.route("/signup")
+def signup():
+    """Choose how to sign up: join an organization with its invite code, or register a new one."""
+    if current_user():
+        return redirect(home_for_current_user())
+    return render_template("signup.html")
+
+
+@bp.route("/account/verify")
+@account_required
+def verify_pending():
+    if g.user["email_verified_at"]:
+        return redirect(home_for_current_user())
+    return render_template("verify_pending.html", email=g.user["email"])
+
+
+@bp.route("/account/verify/resend", methods=["POST"])
+@account_required
+def resend_verification():
+    if not g.user["email_verified_at"]:
+        if throttle.allow("verify-resend", g.user["id"], 3, 60 * 60):
+            registration.send_verification(g.user["id"])
+            log_event("verification_sent")
+        flash("If you have not received it within a few minutes, check your spam folder. "
+              "We send at most 3 links an hour.", "info")
+    return redirect(url_for("auth.verify_pending"))
+
+
+def _link_page(kind, token, valid):
+    return render_template("confirm_link.html", kind=kind, token=token, valid=valid), 200 if valid else 400
+
+
+@bp.route("/verify-email", methods=["GET", "POST"])
+def verify_email():
+    """An emailed verification link. Opening it shows a button; only pressing it
+    verifies, so link scanners in mail systems cannot use it up."""
+    token = (request.form.get("token") if request.method == "POST" else request.args.get("token")) or ""
+    if request.method == "GET":
+        return _link_page("verify", token, registration.verification_link_valid(token))
+    user = registration.verify_email(token)
+    if not user:
+        return _link_page("verify", token, False)
+    log_event("email_verified", user=user)
+    if current_user() and current_user()["id"] == user["id"]:
+        g.user = user
+        notify("Thank you, your email address is confirmed.", "success")
+        return redirect(home_for_current_user())
+    notify("Your email address is confirmed. You can log in now.", "success")
+    return redirect(url_for("auth.login"))
+
+
+# ---------------------------------------------------------------- password reset
+
+@bp.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if request.method == "GET":
+        return render_template("forgot_password.html", sent=False)
+    email = accounts.normalize_email(request.form.get("email"))[:accounts.EMAIL_MAX_LENGTH]
+    client = request.remote_addr or "unknown"
+    # Limits apply silently: the answer is the same, so it reveals nothing.
+    if email and throttle.allow("forgot-ip", client, 10, 60 * 60) and throttle.allow("forgot-email", email, 3, 60 * 60):
+        user = registration.request_password_reset(email)
+        log_event("password_reset_requested", user=user, **({} if user else {"email": email}))
+    return render_template("forgot_password.html", sent=True, email=email)
+
+
+@bp.route("/reset-password", methods=["GET", "POST"])
+def reset_password():
+    token = (request.form.get("token") if request.method == "POST" else request.args.get("token")) or ""
+    if not registration.reset_link_valid(token):
+        return render_template("reset_password.html", valid=False, token=""), 400
+    if request.method == "POST":
+        password = request.form.get("new_password", "")
+        if password != request.form.get("confirm_password", ""):
+            flash("The passwords do not match.", "danger")
+        else:
+            try:
+                user = registration.reset_password(token, password)
+            except accounts.AccountError as error:
+                flash(str(error), "danger")
+            else:
+                if not user:
+                    return render_template("reset_password.html", valid=False, token=""), 400
+                if current_user():
+                    sign_out()
+                log_event("password_reset_link", user=user)
+                notify("Your password has been changed and every device signed out. Log in with the new password.",
+                       "success")
+                return redirect(url_for("auth.login"))
+    return render_template("reset_password.html", valid=True, token=token, min_length=accounts.PASSWORD_MIN_LENGTH)
+
+
+# ---------------------------------------------------------------- email change
+
+@bp.route("/confirm-email-change", methods=["GET", "POST"])
+def confirm_email_change():
+    token = (request.form.get("token") if request.method == "POST" else request.args.get("token")) or ""
+    if request.method == "GET":
+        return _link_page("email", token, registration.email_change_link_valid(token))
+    result = registration.confirm_email_change(token)
+    if not result:
+        return _link_page("email", token, False)
+    user, old_email = result
+    log_event("email_changed", user=user)
+    notify(f"Your account now uses {user['email']}.", "success")
+    return redirect(url_for("auth.account") if current_user() else url_for("auth.login"))

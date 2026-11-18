@@ -1,0 +1,18 @@
+{% extends "layout.html" %}
+{% block title %}Sign up{% endblock %}
+{% block main %}
+<div class="signup-choices">
+  <h3 class="form-title">Create your AtTenDance account</h3>
+  <div class="signup-grid">
+    <a class="signup-choice" href="{{ url_for('members.join') }}">
+      <strong>I'm joining my school or company</strong>
+      <span>You need the invite code from your organization's administrator. You join as a member.</span>
+    </a>
+    <a class="signup-choice" href="{{ url_for('organizations.request_organization') }}">
+      <strong>I'm registering a new organization</strong>
+      <span>The platform owner reviews the request. Once approved, you become its administrator.</span>
+    </a>
+  </div>
+  <p class="form-text mt-3">Already have an account? <a href="{{ url_for('auth.login') }}">Log in</a>.</p>
+</div>
+{% endblock %}

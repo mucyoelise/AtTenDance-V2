@@ -62,7 +62,8 @@ def get_member(org_id, user_id):
 
 def approve(org_id, user_id):
     if not users_model.activate_member(org_id, user_id):
-        raise MemberError("That person is not waiting for approval in your organization.")
+        raise MemberError("That person is not waiting for approval in your organization, "
+                          "or has not verified their email yet.")
 
 
 def remove(org_id, user_id):

@@ -48,7 +48,9 @@ def pending_requests():
     return get_db().execute(
         "SELECT organizations.*, users.name AS requester_name, users.email AS requester_email "
         "FROM organizations LEFT JOIN users ON users.id = organizations.requested_by "
-        "WHERE organizations.status = 'pending' ORDER BY organizations.id")
+        # A request is shown only once the requester's email address is verified.
+        "WHERE organizations.status = 'pending' AND users.email_verified_at IS NOT NULL "
+        "ORDER BY organizations.id")
 
 
 def change_status(org_id, from_status, to_status, reviewed_by, at, note=None):

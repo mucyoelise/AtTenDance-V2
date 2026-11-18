@@ -80,15 +80,30 @@ def any_account_exists():
     return users_model.any_exist()
 
 
-def create_user(email, name, password, owner=False):
-    """Create an account. Returns its id. Raises AccountError for invalid input."""
+def create_user(email, name, password, owner=False, verified=False):
+    """Create an account. Returns its id. Raises AccountError for invalid input.
+
+    New accounts start unverified, except ones created by the server operator
+    (verified=True: the command line, or tests).
+    """
     email = normalize_email(email)
     check_email(email)
     name = check_name(name)
     check_password(password, email)
     if find_user(email):
         raise AccountError("An account with that email already exists.")
-    return users_model.create(email, name, hash_password(password), owner, _now())
+    user_id = users_model.create(email, name, hash_password(password), owner, _now())
+    if verified:
+        users_model.set_verified(user_id, _now())
+    return user_id
+
+
+def mark_verified(user_id):
+    users_model.set_verified(user_id, _now())
+
+
+def change_name(user_id, name):
+    users_model.set_name(user_id, check_name(name))
 
 
 def set_password(user_id, password):
@@ -147,6 +162,6 @@ def add_membership(user_id, org_id, role, status="active"):
 def create_org_admin(email, name, password, org_id):
     """Create an account and make it an administrator of org_id, in one transaction."""
     with transaction():
-        user_id = create_user(email, name, password)
+        user_id = create_user(email, name, password, verified=True)
         add_membership(user_id, org_id, "admin")
     return user_id

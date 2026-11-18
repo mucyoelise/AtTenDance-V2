@@ -58,7 +58,7 @@ def org_timezone_command(zone):
 @_echo_account_error
 def create_owner_command(email, name, password):
     """Create the platform owner account (approves organizations; not an organization admin)."""
-    user_id = accounts.create_user(email, name, password, owner=True)
+    user_id = accounts.create_user(email, name, password, owner=True, verified=True)
     audit("owner_created", "cli", details={"email": accounts.normalize_email(email)}, user_id=user_id)
     click.echo(f"Platform owner {accounts.normalize_email(email)} created.")
 

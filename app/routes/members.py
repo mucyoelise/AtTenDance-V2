@@ -3,15 +3,14 @@ admin's Members page."""
 from flask import Blueprint, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 from app.errors import apology
-from app.models.db import transaction
 from app.recognition.enrollment import ENROLL_MIN_SAMPLES
 from app.messages import notify
 from app.routes.helpers import session_token
 from app.security import throttle
 from app.security.auth import (current_org_id, current_user, log_event, member_required, org_admin_required,
-                               recent_auth_required, sign_in)
+                               recent_auth_required)
 from app.security.face_encryption import encryption_enabled
-from app.services import accounts, members, people, privacy
+from app.services import accounts, members, people, privacy, registration
 
 bp = Blueprint("members", __name__)
 
@@ -49,12 +48,15 @@ def join():
             password = request.form.get("password", "")
             if password != request.form.get("confirm_password", ""):
                 raise accounts.AccountError("The passwords do not match.")
-            # The account and its membership are created together, or neither is.
-            with transaction():
-                user_id = accounts.create_user(form["email"], form["name"], password)
-                org, status = members.join(user_id, form["code"])
+            # The account and its membership are created together, or neither is. The
+            # answer is the same whether or not the address already has an account.
+            created = registration.register_member(form["name"], form["email"], password, form["code"])
             throttle.record_signup(client)
-            sign_in(accounts.get_user(user_id))
+            throttle.clear(keys)
+            if created:
+                log_event("member_joined", org_id=created["org"]["id"], status=created["status"],
+                          user=accounts.get_user(created["user_id"]))
+            return render_template("check_email.html", email=accounts.normalize_email(form["email"]))
     except members.InvalidInviteCode as error:
         if throttle.record_failure(keys):
             log_event("join_locked", minutes=throttle.LOGIN_WINDOW_SECONDS // 60)

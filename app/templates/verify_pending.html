@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block title %}Confirm your email{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">Confirm your email address</h3>
+  <p>We sent a link to <strong>{{ email }}</strong>. Open it to start using AtTenDance. Until then, your organization cannot see or approve your request.</p>
+  <form method="post" action="{{ url_for('auth.resend_verification') }}" class="form-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn" type="submit">Send a new link</button>
+  </form>
+  <p class="form-text mt-3">Wrong address? Log out and sign up again with the right one.</p>
+</div>
+{% endblock %}

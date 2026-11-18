@@ -72,6 +72,7 @@ def create_app():
     app.before_request(purge_daily)
     app.before_request(csrf_protect)
     app.before_request(auth.load_identity)
+    app.before_request(auth.require_verified_email)
     app.after_request(security_headers)
     app.after_request(set_visitor_cookie)
     app.register_error_handler(413, too_large)

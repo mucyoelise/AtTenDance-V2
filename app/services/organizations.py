@@ -146,6 +146,8 @@ def approve(org_id, owner_id):
         requester = accounts.get_user(org["requested_by"]) if org["requested_by"] else None
         if not requester:
             raise OrganizationError("The account that asked for this organization no longer exists.")
+        if not requester["email_verified_at"]:
+            raise OrganizationError("The person who asked for this organization has not verified their email yet.")
         if not org_model.change_status(org_id, "pending", "active", owner_id, _now()):
             raise OrganizationError("That request is no longer waiting for a decision.")
         try:

@@ -171,7 +171,9 @@ def test_failed_sign_in_for_an_organizations_account_goes_to_its_log(client, db)
 ACCESS = {
     "static": "public", "public.index": "public", "public.healthz": "public", "auth.login": "public",
     "auth.logout": "public", "kiosk.video_feed": "public",
-    "organizations.request_organization": "public", "members.join": "public",
+    "organizations.request_organization": "public", "members.join": "public", "auth.signup": "public",
+    "auth.verify_email": "public", "auth.forgot_password": "public", "auth.reset_password": "public",
+    "auth.confirm_email_change": "public", "auth.verify_pending": "account", "auth.resend_verification": "account",
     "auth.account": "account", "auth.confirm": "account", "auth.security": "account",
     "auth.revoke_session": "account", "auth.revoke_other_sessions": "account",
     "members.own_face": "member", "members.own_face_status": "member", "kiosk.self_enroll_frame": "member",

@@ -5,6 +5,7 @@ are plain text. Header values are checked by the standard library, which
 refuses line breaks, so a name or address cannot add headers. Credentials are
 never logged.
 """
+import itertools
 import logging
 import os
 import secrets
@@ -19,6 +20,7 @@ from app import config
 from app.models.db import data_dir
 
 log = logging.getLogger(__name__)
+_sequence = itertools.count()
 
 
 def link(path, **params):
@@ -38,14 +40,18 @@ def build(to, subject, body):
     message["Subject"] = subject
     message["Date"] = format_datetime(datetime.now().astimezone())
     message["Message-ID"] = make_msgid(domain="attendance.local")
-    message.set_content(body)
+    # Plain-ASCII text is sent as-is ("7bit"), so links stay readable even in the raw
+    # .eml file; anything else (e.g. an accented name) uses quoted-printable.
+    plain = body.isascii() and all(len(line) <= 998 for line in body.splitlines())
+    message.set_content(body, cte="7bit" if plain else "quoted-printable")
     return message
 
 
 def _write_file(message):
     folder = outbox_dir()
     os.makedirs(folder, mode=0o700, exist_ok=True)
-    name = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(4)}.eml"
+    # Sorted by name = sorted by sending time (microseconds, then a sequence number).
+    name = f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{next(_sequence):06d}-{secrets.token_hex(4)}.eml"
     path = os.path.join(folder, name)
     # The message may hold a sign-in or reset link: readable by this user only.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

@@ -41,8 +41,38 @@
 
   <p><a class="btn btn-outline btn-sm" href="{{ url_for('auth.security') }}">Devices where you're signed in</a></p>
 
+  <form method="post" class="mt-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="name">
+    <h4 class="h5">Your name</h4>
+    <div class="d-flex flex-wrap gap-2 align-items-end">
+      <div class="flex-grow-1">
+        <label class="form-label" for="name">Name</label>
+        <input class="form-control" id="name" name="name" maxlength="100" required value="{{ user.name }}" autocomplete="name">
+      </div>
+      <button class="btn" type="submit">Save name</button>
+    </div>
+  </form>
+
+  <form method="post" class="mt-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="email">
+    <h4 class="h5">Change email address</h4>
+    <div class="mb-3">
+      <label class="form-label" for="new_email">New email address</label>
+      <input class="form-control" id="new_email" name="new_email" type="email" maxlength="254" required autocomplete="email">
+      <div class="form-text">We send a link to the new address; your email changes once you open it.</div>
+    </div>
+    <div class="mb-2">
+      <label class="form-label" for="email_current_password">Current password</label>
+      <input class="form-control" id="email_current_password" name="current_password" type="password" required autocomplete="current-password">
+    </div>
+    <div class="form-actions"><button class="btn" type="submit">Send confirmation link</button></div>
+  </form>
+
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="password">
     <h4 class="h5 mt-4">Change password</h4>
     <div class="mb-3">
       <label class="form-label" for="current_password">Current password</label>

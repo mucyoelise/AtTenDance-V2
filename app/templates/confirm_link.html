@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{% set texts = {
+  "verify": ("Confirm your email address", "Press the button to confirm this address for your AtTenDance account.", "Confirm my email", url_for('auth.verify_email')),
+  "email": ("Confirm your new email address", "Press the button to start using this address for your AtTenDance account.", "Use this address", url_for('auth.confirm_email_change')),
+} %}
+{% set title, text, button, action = texts[kind] %}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">{{ title }}</h3>
+  {% if valid %}
+  <p>{{ text }}</p>
+  <form method="post" action="{{ action }}" class="form-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button class="btn btn-primary" type="submit">{{ button }}</button>
+  </form>
+  {% else %}
+  <p>This link is not valid any more: it was already used, has expired, or was replaced by a newer one.</p>
+  <p><a href="{{ url_for('auth.login') }}">Log in</a> to ask for a new link.</p>
+  {% endif %}
+</div>
+{% endblock %}
