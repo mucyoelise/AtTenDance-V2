@@ -10,7 +10,7 @@ from app import config as app_config
 from app.security import csrf as csrf_mod
 from app.security import throttle
 from app.services import privacy
-from conftest import ACCOUNT_PASSWORD, add_member_person, csrf_from, fake_encoding, flask_app, make_user, sign_in
+from conftest import enable_mfa, ACCOUNT_PASSWORD, add_member_person, csrf_from, fake_encoding, flask_app, make_user, sign_in
 
 SESSION_COOKIE = "attendance_v2_session"
 
@@ -108,6 +108,7 @@ def test_server_webcam_cannot_be_opened_in_browser_camera_mode(client, db, monke
     monkeypatch.setattr("app.routes.kiosk.VideoCamera", lambda *a, **k: opened.append(a) or pytest.fail("opened"))
     add_member_person(client, db, "Ana", "Uwase", None, fake_encoding(1))
     db.execute("UPDATE memberships SET role = 'admin'")
+    enable_mfa(db.execute("SELECT user_id FROM memberships")[0]["user_id"])  # required for admins
     assert app_config.CAMERA_SOURCE == "browser"
     for mode in ("attendance", "register", "self"):
         assert client.get(f"/video_feed/{mode}").status_code == 404, mode
@@ -124,6 +125,7 @@ def script_src(response):
 def test_inline_scripts_need_this_responses_nonce(client, db, monkeypatch):
     add_member_person(client, db, "Ana", "Uwase", None, fake_encoding(1))
     db.execute("UPDATE memberships SET role = 'admin'")
+    enable_mfa(db.execute("SELECT user_id FROM memberships")[0]["user_id"])  # required for admins
     pages = ["/attendance", "/register", "/remove", "/known", "/"]
     nonces = set()
     for path in pages:

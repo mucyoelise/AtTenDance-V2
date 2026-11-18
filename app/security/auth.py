@@ -17,7 +17,7 @@ from app import config
 from app.errors import apology
 from app.messages import notify
 from app.security import sessions
-from app.services import accounts
+from app.services import accounts, mfa
 from app.services.privacy import audit
 
 
@@ -56,6 +56,47 @@ def require_verified_email():
     if request.path.startswith("/api/"):
         return jsonify(error="unverified", message="Confirm your email address first."), 403
     return redirect(url_for("auth.verify_pending"))
+
+
+# Pages an owner or admin can use before setting up two-step verification.
+MFA_SETUP_ALLOWED = UNVERIFIED_ALLOWED | {"auth.mfa_setup", "auth.confirm"}
+
+
+def require_mfa_enrollment():
+    """Before every request: owners and organization admins must set up two-step
+    verification before they can use anything else."""
+    user = getattr(g, "user", None)
+    if user is None or mfa.enabled(user) or request.endpoint in MFA_SETUP_ALLOWED:
+        return None
+    if not mfa.required_for(user, getattr(g, "membership", None)):
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify(error="mfa_required", message="Set up two-step verification first."), 403
+    return redirect(url_for("auth.mfa_setup"))
+
+
+MFA_CHALLENGE_SECONDS = 5 * 60
+
+
+def start_mfa_challenge(user):
+    """After a correct password, when the account uses two-step verification: remember
+    (for a few minutes) who is signing in, without signing them in yet."""
+    session.clear()
+    session["mfa_pending"] = {"user_id": user["id"], "epoch": user["session_epoch"], "at": time.time()}
+    current_app.session_interface.regenerate(session)
+
+
+def pending_mfa_user():
+    """The account waiting for its second step in this browser, or None (also when it expired)."""
+    pending = session.get("mfa_pending")
+    if not pending or time.time() - pending.get("at", 0) > MFA_CHALLENGE_SECONDS:
+        session.pop("mfa_pending", None)
+        return None
+    user = accounts.get_user(pending["user_id"])
+    if not user or user["session_epoch"] != pending["epoch"] or user["disabled_at"]:
+        session.pop("mfa_pending", None)
+        return None
+    return user
 
 
 # These read g with defaults: error pages (e.g. a CSRF rejection) can render

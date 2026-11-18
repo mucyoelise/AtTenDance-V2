@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block title %}Your recovery codes{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">{{ "Two-step verification is on" if first_time else "New recovery codes" }}</h3>
+  <p>Save these recovery codes somewhere safe (a password manager, or printed and locked away). Each one signs you in once if you lose your phone. <strong>They are shown only now.</strong>{% if not first_time %} Your previous codes no longer work.{% endif %}</p>
+  <ul class="recovery-codes">
+    {% for code in codes %}<li><code>{{ code }}</code></li>{% endfor %}
+  </ul>
+  <div class="form-actions">
+    <a class="btn btn-primary" href="{{ url_for('auth.security') }}">I have saved them</a>
+  </div>
+</div>
+{% endblock %}

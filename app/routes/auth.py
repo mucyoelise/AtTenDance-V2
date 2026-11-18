@@ -1,15 +1,16 @@
 """Signing in and out, and the user's own account page."""
 from urllib.parse import unquote, urlsplit
 
-from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for
+from flask import Blueprint, flash, g, make_response, redirect, render_template, request, session, url_for
 
 from app.messages import notify
 from app.security import throttle
 from app import config
 from app.security import sessions
 from app.security.auth import (account_required, active_membership, current_user, is_org_admin, is_platform_owner,
-                               log_event, mark_recently_authenticated, sign_in, sign_out)
-from app.services import accounts, members, notifications, people, registration
+                               log_event, mark_recently_authenticated, pending_mfa_user, recent_auth_required,
+                               sign_in, sign_out, start_mfa_challenge)
+from app.services import accounts, members, mfa, notifications, people, registration
 from app.services import organizations as orgs
 
 
@@ -68,6 +69,12 @@ def login():
         log_event("login_refused_disabled", org_id=_org_of(user), user_email=user["email"])
         notify("This account is disabled. Contact your organization's administrator.", "danger")
         return login_page(403, email)
+    if user and mfa.enabled(user):
+        # The password was right; the account also needs its second step.
+        throttle.clear(keys)
+        start_mfa_challenge(user)
+        destination = safe_next(request.args.get("next"))
+        return redirect(url_for("auth.login_mfa", **({"next": destination} if destination else {})))
     if user:
         throttle.clear(keys)
         sign_in(user)
@@ -114,24 +121,35 @@ def logout():
 @bp.route("/account/confirm", methods=["GET", "POST"])
 @account_required
 def confirm():
-    """Confirm the password before a sensitive action (recent authentication)."""
+    """Confirm the password (and the authenticator code, with two-step verification)
+    before a sensitive action (recent authentication)."""
     destination = safe_next(request.args.get("next")) or home_for_current_user()
+    needs_code = mfa.enabled(g.user)
     if request.method == "POST":
         result = password_matches(g.user, request.form.get("password", "")[:accounts.PASSWORD_MAX_LENGTH + 1])
-        if result:
+        if result and needs_code and not mfa.check_second_factor(g.user, request.form.get("code", "")):
+            keys = throttle.keys_for(request.remote_addr or "unknown", g.user["email"])
+            throttle.record_failure(keys)
+            log_event("recent_auth_failed", step="code")
+            flash("That code was not right.", "danger")
+        elif result:
             mark_recently_authenticated()
-            log_event("recent_auth_confirmed")
+            log_event("recent_auth_confirmed", mfa=needs_code)
             return redirect(destination)
-        log_event("recent_auth_failed")
-        flash("Too many failed attempts. Wait 15 minutes and try again." if result is None
-              else "That password was not correct.", "danger")
-    return render_template("confirm.html", next_url=destination, minutes=config.RECENT_AUTH_MINUTES)
+        else:
+            log_event("recent_auth_failed")
+            flash("Too many failed attempts. Wait 15 minutes and try again." if result is None
+                  else "That password was not correct.", "danger")
+    return render_template("confirm.html", next_url=destination, minutes=config.RECENT_AUTH_MINUTES,
+                           needs_code=needs_code)
 
 
 @bp.route("/account/security")
 @account_required
 def security():
-    return render_template("security.html", user=g.user, devices=sessions.active(g.user["id"]))
+    return render_template("security.html", user=g.user, devices=sessions.active(g.user["id"]),
+                           mfa_on=mfa.enabled(g.user), mfa_required=mfa.required_for(g.user, g.membership),
+                           codes_left=mfa.recovery_codes_left(g.user["id"]) if mfa.enabled(g.user) else 0)
 
 
 @bp.route("/account/sessions/<session_id>/revoke", methods=["POST"])
@@ -324,3 +342,96 @@ def confirm_email_change():
     log_event("email_changed", user=user)
     notify(f"Your account now uses {user['email']}.", "success")
     return redirect(url_for("auth.account") if current_user() else url_for("auth.login"))
+
+
+
+# ---------------------------------------------------------------- two-step verification
+
+def no_store(body):
+    """A page holding a secret (setup key, recovery codes): never cached by browsers or proxies."""
+    response = make_response(body)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@bp.route("/login/mfa", methods=["GET", "POST"])
+def login_mfa():
+    """The second step of signing in: an authenticator code or a recovery code."""
+    user = pending_mfa_user()
+    if user is None:
+        notify("Please log in again.", "info")
+        return redirect(url_for("auth.login"))
+    destination = safe_next(request.args.get("next")) or None
+    if request.method == "POST":
+        keys = throttle.keys_for(request.remote_addr or "unknown", user["email"])
+        if throttle.is_locked(keys):
+            session.clear()
+            notify("Too many failed attempts. Wait 15 minutes and try again.", "danger")
+            return redirect(url_for("auth.login"))
+        method = mfa.check_second_factor(user, request.form.get("code", "")[:40])
+        if method:
+            throttle.clear(keys)
+            sign_in(accounts.get_user(user["id"]))
+            log_event("login", mfa=method)
+            if method == "recovery":
+                left = mfa.recovery_codes_left(user["id"])
+                flash(f"You used a recovery code; {left} left. Make new ones on the Security page if you are running out.",
+                      "warning")
+            return redirect(destination or home_for_current_user())
+        if throttle.record_failure(keys):
+            log_event("login_locked", user=user, minutes=throttle.LOGIN_WINDOW_SECONDS // 60)
+        log_event("login_mfa_failed", user=user)
+        notify("That code was not right. Try the current code from your app, or a recovery code.", "danger")
+    return render_template("login_mfa.html")
+
+
+@bp.route("/account/mfa/setup", methods=["GET", "POST"])
+@account_required
+@recent_auth_required
+def mfa_setup():
+    """Set up (or replace) the authenticator app. Required for owners and admins."""
+    replacing = mfa.enabled(g.user)
+    if not mfa.available():
+        return render_template("mfa_setup.html", unavailable=True, replacing=replacing), 503
+    secret = session.get("mfa_setup_secret")
+    if request.method == "POST" and secret:
+        try:
+            codes = mfa.enable(g.user["id"], secret, request.form.get("code", ""))
+        except mfa.MfaError as error:
+            flash(str(error), "danger")
+        else:
+            session.pop("mfa_setup_secret", None)
+            mark_recently_authenticated()
+            log_event("mfa_replaced" if replacing else "mfa_enabled")
+            return no_store(render_template("recovery_codes.html", codes=codes, first_time=True))
+    if not secret or request.method == "GET":
+        secret = mfa.new_secret()
+        session["mfa_setup_secret"] = secret
+    uri = mfa.provisioning_uri(g.user["email"], secret)
+    return no_store(render_template("mfa_setup.html", unavailable=False, replacing=replacing, qr=mfa.qr_svg(uri),
+                                    secret=mfa.format_secret(secret),
+                                    required=mfa.required_for(g.user, g.membership)))
+
+
+@bp.route("/account/mfa/recovery-codes", methods=["POST"])
+@account_required
+@recent_auth_required
+def new_recovery_codes():
+    if not mfa.enabled(g.user):
+        return redirect(url_for("auth.security"))
+    codes = mfa.new_recovery_codes(g.user["id"])
+    log_event("recovery_codes_generated")
+    return no_store(render_template("recovery_codes.html", codes=codes, first_time=False))
+
+
+@bp.route("/account/mfa/disable", methods=["POST"])
+@account_required
+@recent_auth_required
+def mfa_disable():
+    if mfa.required_for(g.user, g.membership):
+        flash("Two-step verification is required for your role and cannot be turned off.", "warning")
+    elif mfa.enabled(g.user):
+        mfa.disable(g.user["id"])
+        log_event("mfa_disabled")
+        flash("Two-step verification is off.")
+    return redirect(url_for("auth.security"))

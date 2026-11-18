@@ -1,8 +1,10 @@
 import os
 import re
 import tempfile
+import time
 
 import numpy as np
+import pyotp
 import pytest
 
 # Flask-Session picks its storage directory from the working directory when
@@ -11,6 +13,8 @@ _session_dir = tempfile.mkdtemp(prefix="attendance-test-")
 _original_cwd = os.getcwd()
 os.chdir(_session_dir)
 os.environ["ATTENDANCE_DB"] = os.path.join(_session_dir, "unused.db")
+# A fixed test key for encrypting authenticator secrets.
+os.environ["SECRETS_ENCRYPTION_KEY"] = "ZmFrZS10ZXN0LWtleS1mb3ItbWZhLXNlY3JldHMtMzI="
 # Tests set these themselves; ignore any values from the developer's shell.
 for _name in ("ADMIN_PASSWORD", "FACE_ENCRYPTION_KEY", "LIVENESS_MODE", "LIVENESS_CAMERA_MIRRORED",
               "ATTENDANCE_RETENTION_DAYS", "AUDIT_RETENTION_DAYS"):
@@ -28,6 +32,15 @@ from app.services import people as people_service  # noqa: E402
 flask_app = create_app()
 os.chdir(_original_cwd)
 
+
+
+@pytest.fixture(autouse=True)
+def roomy_code_window(request, monkeypatch):
+    """Tests sign the same account in several times within one 30-second step; a wider window
+    gives each sign-in its own unused code. Tests marked real_mfa_window keep the real one."""
+    if "real_mfa_window" not in request.keywords:
+        from app.services import mfa
+        monkeypatch.setattr(mfa, "VALID_WINDOW", 20)
 
 
 @pytest.fixture(autouse=True)
@@ -76,18 +89,52 @@ ACCOUNT_PASSWORD = "a long test password"
 
 
 def make_user(email, name="Test User", role=None, org_id=db_module.DEFAULT_ORG_ID, owner=False,
-              password=ACCOUNT_PASSWORD, verified=True):
-    """Create an account (verified unless verified=False); with role, also a membership. Returns the user id."""
+              password=ACCOUNT_PASSWORD, verified=True, mfa=None):
+    """Create an account (verified unless verified=False); with role, also a membership. Returns the user id.
+
+    Owners and admins get two-step verification by default (it is required for them); mfa=False skips it.
+    """
     from app.services import accounts
     user_id = accounts.create_user(email, name, password, owner=owner, verified=verified)
     if role:
         accounts.add_membership(user_id, org_id, role)
+    if mfa if mfa is not None else (owner or role == "admin"):
+        enable_mfa(user_id)
     return user_id
 
 
 def sign_in(client, email, password=ACCOUNT_PASSWORD, **kwargs):
-    return client.post("/login", data={"email": email, "password": password, "csrf_token": csrf_from(client)},
-                       **kwargs)
+    """Sign in like a person: password, then (with two-step verification) the app's current code."""
+    response = client.post("/login", data={"email": email, "password": password, "csrf_token": csrf_from(client)},
+                           **kwargs)
+    location = response.headers.get("Location", "")
+    if response.status_code == 302 and "/login/mfa" in location:
+        token = csrf_from(client, location)
+        response = client.post(location, data={"code": mfa_code(email), "csrf_token": token}, **kwargs)
+    return response
+
+
+def mfa_code(email):
+    """The next authenticator code for an account that has not been used yet (as its phone would show)."""
+    from app.security import secrets_box
+    from app.services import accounts, mfa
+
+    user = accounts.find_user(email)
+    secret = secrets_box.decrypt(user["mfa_secret"])
+    current = int(time.time() // mfa.STEP_SECONDS)
+    last = user["mfa_last_step"] if user["mfa_last_step"] is not None else current - 1000
+    step = max(current - mfa.VALID_WINDOW, last + 1)
+    assert step <= current + mfa.VALID_WINDOW, "no unused code left in the window"
+    return pyotp.TOTP(secret).at(step * mfa.STEP_SECONDS)
+
+
+def enable_mfa(user_id):
+    """Turn on two-step verification for an account, as its owner would."""
+    import pyotp as _pyotp
+    from app.services import mfa
+
+    secret = mfa.new_secret()
+    return mfa.enable(user_id, secret, _pyotp.TOTP(secret).now())
 
 
 @pytest.fixture

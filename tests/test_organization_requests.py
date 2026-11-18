@@ -9,7 +9,7 @@ from app.models.db import DEFAULT_ORG_ID
 from app.security import throttle
 from app.services import accounts, privacy
 from app.services import organizations as orgs
-from conftest import ACCOUNT_PASSWORD, emails, finish_signup, add_org, add_person, csrf_from, fake_encoding, flask_app, make_user, sign_in
+from conftest import enable_mfa, ACCOUNT_PASSWORD, emails, finish_signup, add_org, add_person, csrf_from, fake_encoding, flask_app, make_user, sign_in
 
 NEW_ORG = {"org_name": "Kigali High School", "timezone": "Africa/Kigali", "name": "Hana Head",
            "email": "head@khs.example.org", "password": ACCOUNT_PASSWORD, "confirm_password": ACCOUNT_PASSWORD}
@@ -158,6 +158,8 @@ def test_owner_approves_and_the_requester_becomes_admin(client, owner, db):
     html = owner.get("/platform").get_data(as_text=True)
     assert "Kigali High School" in html and "head@khs.example.org" in html
     response = decide(owner, org["id"], "approve")
+    assert client.get("/known").headers["Location"].endswith("/account/mfa/setup"), "a new admin sets up MFA first"
+    enable_mfa(accounts.find_user("head@khs.example.org")["id"])
     assert response.status_code == 302
     org = orgs.get_org(org["id"])
     assert org["status"] == "active" and org["approved_at"] and org["reviewed_by"]
@@ -177,6 +179,7 @@ def test_new_organization_is_isolated_from_the_default_one(client, owner, db):
     add_person(db, "Ana", "Uwase", None, fake_encoding(1))
     request_org(client)
     decide(owner, org_named(db, "Kigali High School")["id"], "approve")
+    enable_mfa(accounts.find_user("head@khs.example.org")["id"])
     html = client.get("/known").get_data(as_text=True)
     assert "Uwase" not in html
     assert client.get("/person/1").status_code == 404
@@ -213,6 +216,7 @@ def test_suspend_and_reactivate(client, owner, db):
     request_org(client)
     org_id = org_named(db, "Kigali High School")["id"]
     decide(owner, org_id, "approve")
+    enable_mfa(accounts.find_user("head@khs.example.org")["id"])
     decide(owner, org_id, "suspend", note="Unpaid")
     assert orgs.get_org(org_id)["status"] == "suspended"
     assert client.get("/known").status_code == 403

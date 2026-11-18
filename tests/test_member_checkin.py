@@ -13,7 +13,7 @@ from app.services import faces as faces_service
 from app.services import members
 from app.services import organizations as orgs
 from app.recognition.gallery import Match
-from conftest import add_member_person, add_org, add_person, csrf_from, fake_encoding, flask_app, make_user, sign_in
+from conftest import enable_mfa, add_member_person, add_org, add_person, csrf_from, fake_encoding, flask_app, make_user, sign_in
 from test_deployment import camera_token, post_frame
 
 MONDAY = datetime(2026, 11, 16)
@@ -102,6 +102,7 @@ def test_member_without_a_face_is_sent_to_register_it(client, db):
 def test_admins_with_their_own_face_can_check_in(client, db, monkeypatch):
     add_member_person(client, db, "Ada", "Admin", None, fake_encoding(3))
     db.execute("UPDATE memberships SET role = 'admin'")
+    enable_mfa(db.execute("SELECT user_id FROM memberships")[0]["user_id"])  # required for admins
     camera_sees(monkeypatch, fake_encoding(3))
     assert send_frames(client)[-1].get_json()["status"]["state"] == "confirmed"
     assert len(check_ins(db)) == 1

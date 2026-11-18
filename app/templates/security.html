@@ -1,6 +1,29 @@
 {% extends "layout.html" %}
 {% block title %}Security{% endblock %}
 {% block main %}
+<div class="list-card text-start mb-4">
+  <h3>Two-step verification</h3>
+  {% if mfa_on %}
+  <p><span class="badge text-bg-success">On</span> Signing in asks for a code from your authenticator app. {{ codes_left }} recovery code{{ "s" if codes_left != 1 }} left.</p>
+  <div class="form-actions justify-content-start">
+    <a class="btn btn-outline" href="{{ url_for('auth.mfa_setup') }}">Replace authenticator app</a>
+    <form method="post" action="{{ url_for('auth.new_recovery_codes') }}" class="m-0">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline" type="submit">Make new recovery codes</button>
+    </form>
+    {% if not mfa_required %}
+    <form method="post" action="{{ url_for('auth.mfa_disable') }}" class="m-0">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn btn-outline" type="submit">Turn off</button>
+    </form>
+    {% endif %}
+  </div>
+  {% else %}
+  <p><span class="badge text-bg-secondary">Off</span> Add a code from your phone to signing in, so a stolen password alone is not enough.</p>
+  <a class="btn" href="{{ url_for('auth.mfa_setup') }}">Set up two-step verification</a>
+  {% endif %}
+</div>
+
 <div class="list-card text-start">
   <div class="list-header">
     <h3 class="mb-0">Where you're signed in</h3>

@@ -4,12 +4,19 @@
 <form method="post" class="form-card text-start">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <h3 class="form-title">Confirm it's you</h3>
-  <p>This action needs your password again (we ask at most every {{ minutes }} minutes).</p>
+  <p>This action needs your password{{ " and a code" if needs_code }} again (we ask at most every {{ minutes }} minutes).</p>
   <div class="mb-2">
     <label class="form-label" for="password">Password</label>
     <input class="form-control" id="password" name="password" type="password" maxlength="256" required
            autocomplete="current-password" autofocus>
   </div>
+  {% if needs_code %}
+  <div class="mb-2">
+    <label class="form-label" for="code">Code from your authenticator app</label>
+    <input class="form-control code-input" id="code" name="code" inputmode="numeric" autocomplete="one-time-code"
+           maxlength="40" required>
+  </div>
+  {% endif %}
   <div class="form-actions">
     <button class="btn btn-primary" type="submit">Confirm</button>
     <a class="btn btn-outline" href="{{ next_url }}">Cancel</a>
