@@ -63,7 +63,7 @@
 {% macro camera_view(mode, alt) -%}
   {% if camera_source() == "browser" %}
     <div class="camera-live" data-browser-camera
-         data-endpoint="{{ url_for('kiosk.attendance_frame' if mode == 'attendance' else 'kiosk.register_frame') }}"
+         data-endpoint="{{ url_for({'attendance': 'kiosk.attendance_frame', 'self': 'kiosk.self_enroll_frame'}.get(mode, 'kiosk.register_frame')) }}"
          data-csrf="{{ csrf_token() }}">
       <video class="webcam camera-live__video" playsinline muted aria-label="{{ alt }}"></video>
       <canvas class="camera-live__overlay" aria-hidden="true"></canvas>

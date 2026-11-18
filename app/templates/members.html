@@ -1,0 +1,54 @@
+{% extends "layout.html" %}
+{% block title %}Members{% endblock %}
+{% macro member_button(m, action, label, style) -%}
+<form method="post" action="{{ url_for('members.member_action', user_id=m.id, action=action) }}" class="d-inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button class="{{ style }} btn-sm" type="submit">{{ label }}</button>
+</form>
+{%- endmacro %}
+
+{% block main %}
+<div class="list-card">
+  <div class="list-header">
+    <h3 class="mb-0">Members</h3>
+    <span class="badge rounded-pill count-badge">{{ members|length }}</span>
+  </div>
+  <p class="text-start">People join with your <a href="{{ url_for('organizations.settings') }}">invite code</a> as members. Removing a member deletes their face samples and keeps their attendance history in Known People.</p>
+  {% if members %}
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr>
+          <th scope="col">Name</th>
+          <th scope="col">Email</th>
+          <th scope="col">Role</th>
+          <th scope="col">Status</th>
+          <th scope="col">Face</th>
+          <th scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in members %}
+        <tr>
+          <td>{% if m.person_id %}<a href="{{ url_for('people.person_detail', person_id=m.person_id) }}">{{ m.name }}</a>{% else %}{{ m.name }}{% endif %}</td>
+          <td>{{ m.email }}</td>
+          <td>{{ "Administrator" if m.role == "admin" else "Member" }}</td>
+          <td>{{ "Waiting for approval" if m.status == "pending" else "Active" }}</td>
+          <td>{{ "%d samples" % m.samples if m.samples else "Not registered" }}</td>
+          <td>
+            {% if m.role == "member" %}
+            {% if m.status == "pending" %}{{ member_button(m, "approve", "Approve", "btn") }}{% endif %}
+            {% if m.samples %}{{ member_button(m, "reset-face", "Reset face", "btn btn-outline") }}{% endif %}
+            {{ member_button(m, "remove", "Remove", "btn btn-outline") }}
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-start mb-0">Nobody has joined yet. Share your invite code to let people join.</p>
+  {% endif %}
+</div>
+{% endblock %}

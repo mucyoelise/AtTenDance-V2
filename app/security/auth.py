@@ -55,11 +55,19 @@ def signed_in():
     return current_user() is not None or getattr(g, "legacy_admin", False)
 
 
+def active_membership():
+    """The signed-in user's membership if it gives access: approved, in an active organization."""
+    membership = getattr(g, "membership", None)
+    if membership and membership["status"] == "active" and membership["org_status"] == "active":
+        return membership
+    return None
+
+
 def is_org_admin():
     if getattr(g, "legacy_admin", False):
         return True
-    membership = getattr(g, "membership", None)
-    return bool(membership and membership["role"] == "admin" and membership["org_status"] == "active")
+    membership = active_membership()
+    return bool(membership and membership["role"] == "admin")
 
 
 def is_platform_owner():
@@ -71,15 +79,14 @@ def current_org_id():
     """The organization the signed-in user acts for, or None.
 
     Always derived on the server from the user's membership (loaded fresh on
-    every request), never from a URL, form or request body. A membership in
-    an organization that is not active gives no access.
+    every request), never from a URL, form or request body. A membership
+    waiting for approval, or in an organization that is not active, gives no
+    access.
     """
     if getattr(g, "legacy_admin", False):
         return DEFAULT_ORG_ID
-    membership = getattr(g, "membership", None)
-    if membership and membership["org_status"] == "active":
-        return membership["org_id"]
-    return None
+    membership = active_membership()
+    return membership["org_id"] if membership else None
 
 
 def kiosk_org_id():
@@ -108,6 +115,8 @@ def _require(check, message):
 org_admin_required = _require(is_org_admin, "Only your organization's administrators can open this page.")
 platform_owner_required = _require(is_platform_owner, "Only the platform owner can open this page.")
 account_required = _require(lambda: current_user() is not None, "Sign in with your own account to open this page.")
+member_required = _require(lambda: current_user() is not None and active_membership() is not None,
+                           "This page is for approved members of an active organization.")
 
 
 def sign_in(user):

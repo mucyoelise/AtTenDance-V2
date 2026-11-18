@@ -5,9 +5,9 @@ import os
 from flask import Blueprint, flash, g, redirect, render_template, request, session, url_for
 
 from app.security import throttle
-from app.security.auth import (account_required, is_org_admin, is_platform_owner, legacy_login_enabled,
-                               log_event, sign_in, sign_in_legacy)
-from app.services import accounts
+from app.security.auth import (account_required, active_membership, is_org_admin, is_platform_owner,
+                               legacy_login_enabled, log_event, sign_in, sign_in_legacy)
+from app.services import accounts, members, people
 from app.services import organizations as orgs
 
 bp = Blueprint("auth", __name__)
@@ -90,5 +90,8 @@ def account():
                 flash("Password changed. Your other sessions have been signed out.")
                 return redirect(url_for("auth.account"))
     org_request = None if g.membership or g.user["is_platform_owner"] else orgs.latest_request_by(g.user["id"])
+    active = active_membership()
+    person = people.of_user(active["org_id"], g.user["id"]) if active else None
     return render_template("account.html", user=g.user, membership=g.membership, org_request=org_request,
-                           can_request=orgs.can_request(g.user), min_length=accounts.PASSWORD_MIN_LENGTH)
+                           can_request=orgs.can_request(g.user), can_join=members.can_join(g.user),
+                           active=active is not None, person=person, min_length=accounts.PASSWORD_MIN_LENGTH)

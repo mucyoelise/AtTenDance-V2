@@ -110,7 +110,7 @@ def membership_of(user_id):
     return users_model.membership(user_id)
 
 
-def add_membership(user_id, org_id, role):
+def add_membership(user_id, org_id, role, status="active"):
     """Put a user in an organization. One organization per user; owners have none."""
     if role not in ROLES:
         raise AccountError(f"Unknown role {role!r}.")
@@ -121,7 +121,7 @@ def add_membership(user_id, org_id, role):
         raise AccountError("The platform owner account cannot also belong to an organization.")
     if membership_of(user_id):
         raise AccountError("That account already belongs to an organization.")
-    users_model.add_membership(user_id, org_id, role, _now())
+    users_model.add_membership(user_id, org_id, role, _now(), status)
 
 
 def create_org_admin(email, name, password, org_id):

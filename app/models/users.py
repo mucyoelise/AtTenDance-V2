@@ -41,12 +41,42 @@ def record_login(user_id, at):
 def membership(user_id):
     """The user's membership with its organization's name, slug and status, or None."""
     rows = get_db().execute(
-        "SELECT memberships.user_id, memberships.org_id, memberships.role, organizations.name AS org_name, "
+        "SELECT memberships.user_id, memberships.org_id, memberships.role, memberships.status, "
+        "organizations.name AS org_name, "
         "organizations.slug AS org_slug, organizations.status AS org_status FROM memberships "
         "JOIN organizations ON organizations.id = memberships.org_id WHERE memberships.user_id = ?", user_id)
     return rows[0] if rows else None
 
 
-def add_membership(user_id, org_id, role, created_at):
-    get_db().execute("INSERT INTO memberships (user_id, org_id, role, created_at) VALUES (?, ?, ?, ?)",
-                     user_id, org_id, role, created_at)
+def add_membership(user_id, org_id, role, created_at, status="active"):
+    get_db().execute("INSERT INTO memberships (user_id, org_id, role, created_at, status) VALUES (?, ?, ?, ?, ?)",
+                     user_id, org_id, role, created_at, status)
+
+
+def members_of(org_id):
+    """An organization's accounts with role, status and whether they registered a face."""
+    return get_db().execute(
+        "SELECT users.id, users.name, users.email, users.last_login_at, memberships.role, memberships.status, "
+        "memberships.created_at AS joined_at, people.id AS person_id, "
+        "(SELECT COUNT(*) FROM face_encodings WHERE face_encodings.person_id = people.id) AS samples "
+        "FROM memberships JOIN users ON users.id = memberships.user_id "
+        "LEFT JOIN people ON people.user_id = users.id AND people.org_id = memberships.org_id "
+        "WHERE memberships.org_id = ? "
+        "ORDER BY memberships.status = 'active', memberships.role = 'member', users.name", org_id)
+
+
+def member(org_id, user_id):
+    rows = get_db().execute("SELECT * FROM memberships WHERE org_id = ? AND user_id = ?", org_id, user_id)
+    return rows[0] if rows else None
+
+
+def activate_member(org_id, user_id):
+    """Approve a pending member of this organization. Returns True if one changed."""
+    return get_db().execute("UPDATE memberships SET status = 'active' WHERE org_id = ? AND user_id = ? "
+                            "AND role = 'member' AND status = 'pending'", org_id, user_id) == 1
+
+
+def remove_member(org_id, user_id):
+    """Take a member (never an admin) out of this organization. Returns True if one was removed."""
+    return get_db().execute("DELETE FROM memberships WHERE org_id = ? AND user_id = ? AND role = 'member'",
+                            org_id, user_id) == 1

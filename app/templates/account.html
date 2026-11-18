@@ -20,11 +20,23 @@
   {% elif org_request and org_request.status == 'rejected' %}
   <p class="alert alert-warning">Your request for <strong>{{ org_request.name }}</strong> was declined.{% if org_request.review_note %} Reason: {{ org_request.review_note }}{% endif %}</p>
   {% endif %}
-  {% if can_request %}
-  <p><a class="btn btn-outline" href="{{ url_for('organizations.request_organization') }}">Register an organization</a></p>
+  {% if can_join %}
+  <p>
+    <a class="btn btn-outline" href="{{ url_for('members.join') }}">Join with an invite code</a>
+    {% if can_request %}<a class="btn btn-outline" href="{{ url_for('organizations.request_organization') }}">Register an organization</a>{% endif %}
+  </p>
   {% endif %}
   {% if membership and membership.org_status != 'active' %}
   <p class="alert alert-warning">Your organization is {{ membership.org_status }}, so its pages are not available.</p>
+  {% elif membership and membership.status == 'pending' %}
+  <p class="alert alert-info">You asked to join <strong>{{ membership.org_name }}</strong>. An administrator will approve your account.</p>
+  {% endif %}
+  {% if active and membership.role == 'member' %}
+  {% if person and person.samples %}
+  <p>Your face is registered. <a href="{{ url_for('kiosk.attendance_page') }}">Mark attendance</a></p>
+  {% else %}
+  <p class="alert alert-info">Register your face so you can check in. <a class="btn btn-sm" href="{{ url_for('members.own_face') }}">Register my face</a></p>
+  {% endif %}
   {% endif %}
 
   <form method="post">

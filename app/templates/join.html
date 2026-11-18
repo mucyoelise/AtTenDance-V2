@@ -1,0 +1,45 @@
+{% extends "layout.html" %}
+{% block title %}Join an organization{% endblock %}
+{% block main %}
+<form method="post" class="form-card text-start">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h3 class="form-title">Join your organization</h3>
+  <p class="form-text">Ask your school or company administrator for its invite code. You join as a member; administrators may need to approve your account first.</p>
+
+  <div class="mb-3">
+    <label class="form-label" for="code">Invite code</label>
+    <input class="form-control invite-input" id="code" name="code" maxlength="20" required value="{{ form.code }}"
+           placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false">
+  </div>
+
+  {% if user %}
+  <p>You will join with your account, <strong>{{ user.email }}</strong>.</p>
+  {% else %}
+  <div class="mb-3">
+    <label class="form-label" for="name">Your full name</label>
+    <input class="form-control" id="name" name="name" maxlength="100" required value="{{ form.name }}" autocomplete="name">
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="email">Email</label>
+    <input class="form-control" id="email" name="email" type="email" maxlength="254" required value="{{ form.email }}"
+           autocomplete="email">
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="password">Password</label>
+    <input class="form-control" id="password" name="password" type="password" minlength="{{ min_length }}" maxlength="256"
+           required autocomplete="new-password">
+    <div class="form-text">At least {{ min_length }} characters.</div>
+  </div>
+  <div class="mb-2">
+    <label class="form-label" for="confirm_password">Confirm password</label>
+    <input class="form-control" id="confirm_password" name="confirm_password" type="password" minlength="{{ min_length }}"
+           maxlength="256" required autocomplete="new-password">
+  </div>
+  <p class="form-text">Already have an account? <a href="{{ url_for('auth.login', next=url_for('members.join')) }}">Log in</a> first.</p>
+  {% endif %}
+
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">Join</button>
+  </div>
+</form>
+{% endblock %}

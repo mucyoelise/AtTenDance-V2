@@ -1,4 +1,4 @@
--- AtTenDance schema, version 7 (tracked in PRAGMA user_version).
+-- AtTenDance schema, version 8 (tracked in PRAGMA user_version).
 -- Apply with `flask --app app init-db`. The app also applies it on startup.
 
 -- Each organization keeps its own people, schedule and attendance. Anyone
@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS organizations (
     -- Lets people join as members (never as admins). 12 characters from an
     -- alphabet without look-alike letters; NULL when joining is disabled.
     invite_code TEXT,
-    invite_code_created_at TEXT
+    invite_code_created_at TEXT,
+    -- 1: people who join with the invite code wait for an admin's approval.
+    join_requires_approval INTEGER NOT NULL DEFAULT 1 CHECK (join_requires_approval IN (0, 1))
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS organizations_invite_code ON organizations(invite_code);
@@ -56,12 +58,15 @@ CREATE TABLE IF NOT EXISTS users (
 
 -- A user's role in their organization. user_id is the key: one organization
 -- per user. The role is only ever set by the server (the platform owner
--- assigns admins; invite codes will only create members).
+-- assigns admins; invite codes only create members).
 CREATE TABLE IF NOT EXISTS memberships (
     user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     org_id INTEGER NOT NULL REFERENCES organizations(id),
     role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- 'pending': joined with the invite code, waiting for an admin's
+    -- approval; gives no access to the organization yet.
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending'))
 );
 
 CREATE INDEX IF NOT EXISTS memberships_org ON memberships(org_id, role);
@@ -76,12 +81,17 @@ CREATE TABLE IF NOT EXISTS people (
     -- When the person was registered (ISO date or date-time); absences are
     -- only counted from this day on.
     created_at TEXT,
+    -- The member account that registered this face itself; NULL for people
+    -- an admin registered. Unlinked (not deleted) when the account goes.
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     -- Lets attendance refer to (person, organization) together, so a
     -- check-in can never be filed under another organization.
     UNIQUE (id, org_id)
 );
 
 CREATE INDEX IF NOT EXISTS people_org ON people(org_id);
+-- At most one person per account.
+CREATE UNIQUE INDEX IF NOT EXISTS people_user ON people(user_id);
 
 -- Several encodings per person (captured from slightly different angles)
 -- make recognition more reliable than a single sample.

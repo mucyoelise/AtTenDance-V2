@@ -89,12 +89,14 @@ People sign in with an email and password. There are three roles:
 
 - the **platform owner** manages the platform and its organizations. This account is created only from the command line, never through a web page.
 - an organization's **administrators** manage its people, schedule, attendance and privacy settings.
-- **members** belong to an organization. For now they have only an account page; member check-in arrives in a later update.
+- **members** belong to an organization. They join with its invite code and register their own face; signed-in check-in during the organization's time window arrives in a later update.
 
 **New organizations.** Anyone can open **Register your organization** (`/organizations/new`) on the landing or login page, create an account and ask for an organization. The request waits for the platform owner, who approves or declines it on the **Organizations** page (`/platform`), and can later suspend or reactivate an organization. On approval the person who asked becomes the organization's administrator, and the organization gets:
 
 - an **Organization ID**, a short readable name such as `kigali-high-school`;
-- an **invite code** such as `K7QM-4XT2-9HPD`, shown to its administrators on the **Organization** page. Members will use it to join (next update). It never gives administrator access. Administrators can replace it with a new code or turn joining off.
+- an **invite code** such as `K7QM-4XT2-9HPD`, shown to its administrators on the **Organization** page. Administrators can replace it with a new code or turn joining off.
+
+**Members.** Employees or students open **Join with an invite code** (`/join`), enter the code and create their account. They always join as members: an invite code never gives administrator access. By default an administrator approves each new member on the **Members** page; the Organization page can let members in without approval. Once approved, a member registers their own face from their account page (with consent). On the Members page administrators can also reset a member's face so they can register again, or remove a member: their face data is deleted and their attendance history stays in Known People. After 5 invalid invite codes from one address, joining is locked for 15 minutes.
 
 Sign-ups are limited to 5 new accounts per address per hour.
 

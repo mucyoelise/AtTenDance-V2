@@ -10,7 +10,8 @@ from app.recognition.kiosk import SessionRegistry
 from app.recognition.pipeline import hex_color, make_attendance_processor, make_registration_processor
 from app.errors import apology
 from app.routes.helpers import clock_time, session_token
-from app.security.auth import current_org_id, is_org_admin, kiosk_org_id
+from app.routes.members import SELF_ENROLL_TOKEN, masked_enrollment_status
+from app.security.auth import active_membership, current_org_id, current_user, is_org_admin, kiosk_org_id
 from app.services import attendance
 from app.services.faces import galleries
 from app.services.people import enrollments
@@ -87,6 +88,19 @@ def register_frame():
     return jsonify(payload), code
 
 
+@bp.route("/api/frames/self", methods=["POST"])
+def self_enroll_frame():
+    """Camera frames for a member registering their own face."""
+    if current_user() is None or active_membership() is None:
+        return jsonify(error="login", message="Log in again to continue registering."), 401
+    token = session_token(SELF_ENROLL_TOKEN)
+    enrollment = enrollments.get(token)
+    payload, code = analyse_frame(token, lambda: make_registration_processor(galleries.for_org(current_org_id()),
+                                                                             enrollment))
+    payload["status"] = masked_enrollment_status(enrollment.status())
+    return jsonify(payload), code
+
+
 @bp.route("/attendance/done", methods=["GET", "POST"])
 def attendance_done():
     if request.method == "GET":
@@ -111,13 +125,18 @@ def attendance_done():
 
 @bp.route("/video_feed/<mode>")
 def video_feed(mode):
-    if mode not in {"attendance", "register"}:
+    if mode not in {"attendance", "register", "self"}:
         return apology("Unknown camera mode.", 404)
     if mode == "register" and not is_org_admin():
+        return redirect(url_for("auth.login", next=request.path))
+    if mode == "self" and (current_user() is None or active_membership() is None):
         return redirect(url_for("auth.login", next=request.path))
     if mode == "attendance":
         processor = make_attendance_processor(galleries.for_org(kiosk_org_id()),
                                               attendance.kiosks.get(session_token("attendance_token")))
+    elif mode == "self":
+        processor = make_registration_processor(galleries.for_org(current_org_id()),
+                                                enrollments.get(session_token(SELF_ENROLL_TOKEN)))
     else:
         processor = make_registration_processor(galleries.for_org(current_org_id()),
                                                 enrollments.get(session_token("enroll_token")))

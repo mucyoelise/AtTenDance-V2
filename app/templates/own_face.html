@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block title %}Your face{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">Your face is registered</h3>
+  <p>{{ person.samples }} face samples are stored for <strong>{{ person.first_name }} {{ person.last_name }}</strong>. You can check in on the attendance page.</p>
+  <p class="form-text">To register again (for example after a big change in appearance), ask an administrator to reset your face samples.</p>
+  <div class="form-actions">
+    <a class="btn" href="{{ url_for('kiosk.attendance_page') }}">Mark attendance</a>
+    <a class="btn btn-outline" href="{{ url_for('auth.account') }}">Back to your account</a>
+  </div>
+</div>
+{% endblock %}

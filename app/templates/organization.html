@@ -20,5 +20,20 @@
     <button class="btn" type="submit" name="action" value="rotate">{{ "Create a new code" if invite_code else "Create a code" }}</button>
     {% if invite_code %}<button class="btn btn-outline" type="submit" name="action" value="disable">Turn off joining</button>{% endif %}
   </form>
+
+  <h4 class="h5 mt-4">New members</h4>
+  {% if org.join_requires_approval %}
+  <p>People who join with the code wait until an administrator approves them on the <a href="{{ url_for('members.member_list') }}">Members</a> page.</p>
+  {% else %}
+  <p>People who join with the code can use the organization at once.</p>
+  {% endif %}
+  <form method="post" class="form-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    {% if org.join_requires_approval %}
+    <button class="btn btn-outline" type="submit" name="action" value="approval_off">Let new members in without approval</button>
+    {% else %}
+    <button class="btn" type="submit" name="action" value="approval_on">Require approval for new members</button>
+    {% endif %}
+  </form>
 </div>
 {% endblock %}

@@ -13,7 +13,7 @@
 
   <hr class="landing-divider">
 
-  <p class="landing-note">Not registered yet? Please reach out to the administrator to be added.</p>
+  <p class="landing-note">Not registered yet? Join your organization with its invite code, or ask its administrator to add you.</p>
 
   {% if is_org_admin() %}
     <a class="btn btn-outline" href="{{ url_for('reports.admin_home') }}">Attendance records</a>
@@ -21,6 +21,7 @@
     <a class="btn btn-outline" href="{{ url_for('auth.account') }}">Your account</a>
   {% else %}
     <a class="btn btn-outline" href="{{ url_for('auth.login') }}">Log in</a>
+    <a class="btn btn-outline" href="{{ url_for('members.join') }}">Join with an invite code</a>
     <a class="btn btn-outline" href="{{ url_for('organizations.request_organization') }}">Register your organization</a>
   {% endif %}
 </div>
