@@ -17,7 +17,7 @@ from app.security import throttle
 from app.services import attendance as attendance_service
 from conftest import flask_app
 import app as app_package
-from conftest import add_person, csrf_from, fake_encoding
+from conftest import add_member_person, add_person, csrf_from, fake_encoding
 
 
 def jpeg(width=320, height=240, seed=0):
@@ -33,8 +33,19 @@ def smooth_jpeg(width, height):
 
 
 def camera_token(client, page="/attendance"):
+    """The CSRF token the camera script sends (or, on pages without a camera, the form token)."""
     html = client.get(page).get_data(as_text=True)
-    return re.search(r'data-csrf="([^"]+)"', html).group(1)
+    return re.search(r'(?:data-csrf|name="csrf_token" value)="([^"]+)"', html).group(1)
+
+
+@pytest.fixture
+def member(client, db):
+    """A signed-in member whose face (fake encoding 1) is registered: who may check in."""
+    client.person_id = add_member_person(client, db, "Ana", "Uwase", None, fake_encoding(1))
+    return client
+
+
+OPEN_WINDOW = {"state": "open", "message": "Your organization has no schedule, so check-in is open."}
 
 
 def post_frame(client, token, body=None, kind="attendance", content_type="image/jpeg"):
@@ -44,15 +55,15 @@ def post_frame(client, token, body=None, kind="attendance", content_type="image/
 
 # ---------------------------------------------------------------- camera source
 
-def test_browser_camera_is_the_default(client):
-    html = client.get("/attendance").get_data(as_text=True)
+def test_browser_camera_is_the_default(member):
+    html = member.get("/attendance").get_data(as_text=True)
     assert "data-browser-camera" in html and "camera.js" in html
     assert "/video_feed/" not in html
 
 
-def test_server_camera_mode_keeps_the_stream(client, monkeypatch):
+def test_server_camera_mode_keeps_the_stream(member, monkeypatch):
     monkeypatch.setattr(app_config, "CAMERA_SOURCE", "server")
-    html = client.get("/attendance").get_data(as_text=True)
+    html = member.get("/attendance").get_data(as_text=True)
     assert "/video_feed/attendance" in html and 'class="camera-live"' not in html
 
 
@@ -63,15 +74,16 @@ def test_register_page_uses_browser_camera(admin):
 
 # ---------------------------------------------------------------- frame API
 
-def test_attendance_frame_without_faces(client):
-    response = post_frame(client, camera_token(client))
+def test_attendance_frame_without_faces(member):
+    response = post_frame(member, camera_token(member))
     assert response.status_code == 200
-    assert response.get_json() == {"faces": [], "width": 320, "height": 240, "status": {"state": "idle", "done": False}}
+    assert response.get_json() == {"faces": [], "width": 320, "height": 240,
+                                   "status": {"state": "idle", "done": False, "window": OPEN_WINDOW}}
 
 
-def test_attendance_frames_check_a_person_in(client, db, monkeypatch):
+def test_attendance_frames_check_a_person_in(member, db, monkeypatch):
+    client, pid = member, member.person_id
     monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
-    pid = add_person(db, "Ana", "Uwase", None, fake_encoding(1))
     monkeypatch.setattr(pipeline_mod, "detect_faces", lambda frame: (frame, [(20, 120, 120, 20)]))
     monkeypatch.setattr(pipeline_mod, "encode_faces", lambda rgb, locs, jitters=1: [fake_encoding(1)])
     token = camera_token(client)
@@ -83,12 +95,14 @@ def test_attendance_frames_check_a_person_in(client, db, monkeypatch):
     assert db.execute("SELECT person_id FROM attendance")[0]["person_id"] == pid
 
 
-def test_large_frames_are_scaled_down(client):
+def test_large_frames_are_scaled_down(member):
+    client = member
     data = post_frame(client, camera_token(client), body=smooth_jpeg(2560, 1440)).get_json()
     assert (data["width"], data["height"]) == (1280, 720)
 
 
-def test_frame_rejections(client):
+def test_frame_rejections(member):
+    client = member
     token = camera_token(client)
     assert post_frame(client, "wrong").status_code == 400
     assert post_frame(client, "wrong").get_json()["error"] == "expired"
@@ -99,7 +113,8 @@ def test_frame_rejections(client):
     assert too_big.status_code == 413 and too_big.get_json()["error"] == "too_large"
 
 
-def test_one_frame_at_a_time_per_browser(client):
+def test_one_frame_at_a_time_per_browser(member):
+    client = member
     token = camera_token(client)
     with client.session_transaction() as sess:
         lock = kiosk_routes._frame_locks.get(sess["attendance_token"])
@@ -109,7 +124,8 @@ def test_one_frame_at_a_time_per_browser(client):
     assert post_frame(client, token).status_code == 200
 
 
-def test_busy_server_asks_to_retry(client, monkeypatch):
+def test_busy_server_asks_to_retry(member, monkeypatch):
+    client = member
     token = camera_token(client)
     monkeypatch.setattr(kiosk_routes, "_analysis_slots", threading.BoundedSemaphore(1))
     kiosk_routes._analysis_slots.acquire()
@@ -119,7 +135,7 @@ def test_busy_server_asks_to_retry(client, monkeypatch):
 
 def test_register_frames_need_admin_and_report_progress(admin, monkeypatch):
     anonymous = flask_app.test_client()
-    assert post_frame(anonymous, camera_token(anonymous), kind="register").status_code == 401
+    assert post_frame(anonymous, camera_token(anonymous, "/login"), kind="register").status_code == 401
 
     token = camera_token(admin, "/register")
     textured = np.random.default_rng(0).integers(60, 200, (300, 300, 3), dtype=np.uint8)
@@ -150,7 +166,7 @@ def test_version_is_v2():
 
 
 def test_session_cookie_is_separate_from_v1(client):
-    client.get("/attendance")
+    client.get("/login")
     assert client.get_cookie("attendance_v2_session") is not None
     assert client.get_cookie("session") is None
 

@@ -102,6 +102,8 @@
           draw(data);
         } else if (response.status === 429 || response.status === 503) {
           delay = 500;
+        } else if (data.error === "closed") {
+          delay = 5000;  // check-in window not open: check again now and then
         } else if (response.status === 401 || data.error === "expired") {
           fail(data.message || "Your session has expired. Reload the page.");
           stop();

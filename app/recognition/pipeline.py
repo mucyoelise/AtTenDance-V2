@@ -72,7 +72,8 @@ def quality_issue(frame_bgr, location):
 def make_attendance_processor(gallery, kiosk):
     labels = {"checking": ("{name} ...", AMBER), "confirmed": ("{name} - checked in", GREEN),
               "liveness": ("{name}: {hint}", AMBER), "multiple": ("One person at a time", AMBER),
-              "uncertain": ("Hold still", AMBER), "unknown": ("Unknown", RED)}
+              "uncertain": ("Hold still", AMBER), "unknown": ("Unknown", RED),
+              "refused": ("{name} - not checked in", RED)}
 
     def process(frame):
         rgb, locations = detect_faces(frame)

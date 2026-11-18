@@ -89,15 +89,6 @@ def current_org_id():
     return membership["org_id"] if membership else None
 
 
-def kiosk_org_id():
-    """The organization whose people the check-in page recognizes.
-
-    The signed-in user's organization; for visitors who are not signed in,
-    the Default organization, until members sign in to check in (phase 5g).
-    """
-    return current_org_id() or DEFAULT_ORG_ID
-
-
 def _require(check, message):
     """Decorator: sign-in needed (redirect to login), then check() (else 403)."""
     def decorator(fn):

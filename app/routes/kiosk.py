@@ -1,4 +1,10 @@
-"""The check-in page, camera uploads from browsers, and the server-camera stream."""
+"""Member check-in, camera uploads from browsers, and the server-camera stream.
+
+Checking in needs a signed-in, approved member with a registered face. A
+frame only counts if it matches that member's own face, and only while the
+organization's check-in window is open (checked for every frame and again
+when the check-in is recorded).
+"""
 import threading
 
 import cv2
@@ -11,10 +17,11 @@ from app.recognition.pipeline import hex_color, make_attendance_processor, make_
 from app.errors import apology
 from app.routes.helpers import clock_time, session_token
 from app.routes.members import SELF_ENROLL_TOKEN, masked_enrollment_status
-from app.security.auth import active_membership, current_org_id, current_user, is_org_admin, kiosk_org_id
-from app.services import attendance
-from app.services.faces import galleries
+from app.security.auth import active_membership, current_org_id, current_user, is_org_admin, member_required
+from app.services import attendance, people
+from app.services.faces import galleries, own_face_gallery
 from app.services.people import enrollments
+from app.services.organizations import org_today
 
 bp = Blueprint("kiosk", __name__)
 
@@ -56,23 +63,58 @@ def analyse_frame(token, make_processor):
             "faces": [{"box": list(a.location), "label": a.label, "color": hex_color(a.color)} for a in annotations]}, 200
 
 
+def member_person():
+    """The signed-in member's own registered person record, or None."""
+    user = current_user()
+    if user is None or active_membership() is None:
+        return None
+    return people.of_user(current_org_id(), user["id"])
+
+
+def window_status(window):
+    return {"state": window["state"], "message": window["message"]}
+
+
 @bp.route("/attendance")
+@member_required
 def attendance_page():
-    session_token("attendance_token")
-    return render_template("attendance.html")
+    org_id = current_org_id()
+    person = member_person()
+    today = org_today(org_id)
+    checked_in = attendance.time_checked_in(person["id"], today) if person else None
+    window = attendance.check_in_window(org_id)
+    if person and person["samples"] and not checked_in and window["state"] == "open":
+        session_token("attendance_token")
+    return render_template("attendance.html", person=person, checked_in=checked_in, window=window,
+                           upcoming=attendance.upcoming_sessions(org_id), today=today)
 
 
 @bp.route("/attendance/status")
+@member_required
 def attendance_status():
-    return jsonify(kiosk_status(attendance.kiosks.get(session_token("attendance_token"))))
+    status = kiosk_status(attendance.kiosks.get(session_token("attendance_token")))
+    status["window"] = window_status(attendance.check_in_window(current_org_id()))
+    return jsonify(status)
 
 
 @bp.route("/api/frames/attendance", methods=["POST"])
 def attendance_frame():
+    if current_user() is None or active_membership() is None:
+        return jsonify(error="login", message="Sign in again to check in."), 401
+    person = member_person()
+    if not person or not person["samples"]:
+        return jsonify(error="no_face", message="Register your face before checking in."), 403
     token = session_token("attendance_token")
     kiosk = attendance.kiosks.get(token)
-    payload, code = analyse_frame(token, lambda: make_attendance_processor(galleries.for_org(kiosk_org_id()), kiosk))
+    window = attendance.check_in_window(current_org_id())
+    if window["state"] != "open":
+        status = kiosk_status(kiosk)
+        status["window"] = window_status(window)
+        return jsonify(error="closed", message=window["message"], status=status), 403
+    gallery = own_face_gallery(current_org_id(), person["id"])
+    payload, code = analyse_frame(token, lambda: make_attendance_processor(gallery, kiosk))
     payload["status"] = kiosk_status(kiosk)
+    payload["status"]["window"] = window_status(window)
     return jsonify(payload), code
 
 
@@ -102,6 +144,7 @@ def self_enroll_frame():
 
 
 @bp.route("/attendance/done", methods=["GET", "POST"])
+@member_required
 def attendance_done():
     if request.method == "GET":
         # Done is a form button; an old link or bookmark just reopens the kiosk.
@@ -120,7 +163,7 @@ def attendance_done():
     session.pop("attendance_token", None)
     attendance.kiosks.discard(token)
     flash(f"Your attendance has been received, {confirmation.name}. Thank you!", "success")
-    return redirect(url_for("public.index"))
+    return redirect(url_for("kiosk.attendance_page"))
 
 
 @bp.route("/video_feed/<mode>")
@@ -129,10 +172,16 @@ def video_feed(mode):
         return apology("Unknown camera mode.", 404)
     if mode == "register" and not is_org_admin():
         return redirect(url_for("auth.login", next=request.path))
-    if mode == "self" and (current_user() is None or active_membership() is None):
+    if mode in {"self", "attendance"} and (current_user() is None or active_membership() is None):
         return redirect(url_for("auth.login", next=request.path))
     if mode == "attendance":
-        processor = make_attendance_processor(galleries.for_org(kiosk_org_id()),
+        person = member_person()
+        if not person or not person["samples"]:
+            return apology("Register your face before checking in.", 403)
+        window = attendance.check_in_window(current_org_id())
+        if window["state"] != "open":
+            return apology(window["message"], 403)
+        processor = make_attendance_processor(own_face_gallery(current_org_id(), person["id"]),
                                               attendance.kiosks.get(session_token("attendance_token")))
     elif mode == "self":
         processor = make_registration_processor(galleries.for_org(current_org_id()),

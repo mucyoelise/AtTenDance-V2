@@ -6,56 +6,103 @@
 
 {% from "_macros.html" import camera_view %}
 
+{% macro window_text(s) -%}
+  {%- if s.opens or s.closes -%}
+    check-in {{ s.opens.strftime("%I:%M %p") if s.opens else "any time" }} to {{ s.closes.strftime("%I:%M %p") if s.closes else "end of day" }}
+  {%- else -%}
+    check-in any time that day
+  {%- endif -%}
+{%- endmacro %}
+
 {% block main %}
 <div class="kiosk">
-  <div class="camera">
-    {{ camera_view("attendance", "Live camera view for check-in") }}
-  </div>
+  <h3 class="form-title">Check in, {{ current_user().name }}</h3>
 
-  <div id="kiosk-status" class="kiosk-status" data-state="idle" role="status" aria-live="polite">
-    Look at the camera to check in. Attendance is recorded once per day.
-  </div>
+  {% if not person or not person.samples %}
+    <div class="kiosk-status" data-state="unknown" role="status">
+      Register your face before checking in.
+    </div>
+    <a class="btn btn-primary" href="{{ url_for('members.own_face') }}">Register my face</a>
+  {% elif checked_in %}
+    <div class="kiosk-status" data-state="confirmed" role="status">
+      You checked in today at {{ checked_in | clock_time }}.
+    </div>
+  {% elif window.state != "open" %}
+    <div class="kiosk-status" data-state="idle" role="status">{{ window.message }}</div>
+  {% else %}
+    <div class="camera">
+      {{ camera_view("attendance", "Live camera view for check-in") }}
+    </div>
 
-  <form class="kiosk-done" action="{{ url_for('kiosk.attendance_done') }}" method="post">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button id="kiosk-done" class="btn btn-primary" type="submit" disabled aria-describedby="kiosk-done-hint">Done</button>
-    <p id="kiosk-done-hint" class="kiosk-done-hint">Done becomes available after you are checked in for the first time today.</p>
-  </form>
+    <div id="kiosk-status" class="kiosk-status" data-state="idle" role="status" aria-live="polite">
+      Look at the camera to check in.
+    </div>
+
+    <form class="kiosk-done" action="{{ url_for('kiosk.attendance_done') }}" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button id="kiosk-done" class="btn btn-primary" type="submit" disabled aria-describedby="kiosk-done-hint">Done</button>
+      <p id="kiosk-done-hint" class="kiosk-done-hint">Done becomes available after you are checked in for the first time today.</p>
+    </form>
+  {% endif %}
+
+  {% if upcoming %}
+  <div class="list-card mt-4 text-start">
+    <h4 class="h5">Sessions this week</h4>
+    <ul class="session-list">
+      {% for s in upcoming %}
+        <li>
+          <strong>{{ "Today" if s.day == today else s.day.strftime("%A %d %B") }}</strong>:
+          starts {{ s.start.strftime("%I:%M %p") }} ({{ s.grace }} min grace), {{ window_text(s) }}{% if s.note %} · {{ s.note }}{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
 </div>
 
+{% if person and person.samples and not checked_in and window.state == "open" %}
 <script>
 (() => {
   const box = document.getElementById("kiosk-status");
   const done = document.getElementById("kiosk-done");
   const hint = document.getElementById("kiosk-done-hint");
   const messages = {
-    idle: "Look at the camera to check in. Attendance is recorded once per day.",
+    idle: "Look at the camera to check in.",
     checking: "Recognizing… please hold still.",
     uncertain: "Not sure yet. Face the camera directly or move a little closer.",
-    unknown: "We don’t recognize this face. If you are not registered, please contact the administrator.",
+    unknown: "This doesn't match your registered face. Face the camera directly, or ask an administrator to reset your face.",
     multiple: "One person at a time, please.",
   };
   function show(status) {
     let text = messages[status.state] || messages.idle;
+    let state = status.state;
     if (status.state === "liveness") {
       const retry = status.retry ? "Let’s try that again. " : "";
       const progress = status.steps > 1 ? ` (step ${status.step} of ${status.steps})` : "";
       text = `${retry}${status.name}, ${status.prompt}${progress}.`;
+    }
+    if (status.state === "refused") {
+      text = `${status.name}, you were not checked in: ${status.message}`;
+      state = "unknown";
     }
     if (status.state === "confirmed") {
       text = status.already
         ? `${status.name}, you are already checked in today (${status.time}).`
         : `Welcome, ${status.name}! You are checked in at ${status.time}.`;
     }
+    if (status.window && status.window.state !== "open" && status.state !== "confirmed") {
+      text = status.window.message;
+      state = "idle";
+    }
     if (box.textContent !== text) box.textContent = text;
-    box.dataset.state = status.state;
+    box.dataset.state = state;
     // The server decides: only a first-time check-in for today enables Done.
     done.disabled = status.done !== true;
     hint.hidden = !done.disabled;
   }
   const live = document.querySelector("[data-browser-camera]");
   if (live) {
-    // Browser camera: every analysed frame comes back with the kiosk status.
+    // Browser camera: every analysed frame comes back with the check-in status.
     live.addEventListener("camera-status", (event) => show(event.detail));
     return;
   }
@@ -69,4 +116,5 @@
   poll();
 })();
 </script>
+{% endif %}
 {% endblock %}

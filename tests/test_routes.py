@@ -11,7 +11,7 @@ from app.security import face_encryption
 from app.security import throttle
 from app.services import attendance as attendance_service
 from app.services import people as people_service
-from conftest import PASSWORD, add_org, add_person, csrf_from, default_gallery, fake_encoding
+from conftest import PASSWORD, add_member_person, add_org, add_person, csrf_from, default_gallery, fake_encoding
 
 
 def add_check_in(db, person_id, day, time):
@@ -23,7 +23,9 @@ def add_check_in(db, person_id, day, time):
 
 def test_public_pages_load(client):
     assert client.get("/").status_code == 200
-    assert client.get("/attendance").status_code == 200
+    response = client.get("/attendance")
+    assert response.status_code == 302 and "/login?next=/attendance" in response.headers["Location"], \
+        "check-in needs a signed-in member"
 
 
 def test_admin_pages_require_login(client):
@@ -207,15 +209,16 @@ CLOSED_EYES = liveness.FaceSignals(ear=0.10, yaw=0.0)
 
 
 def kiosk_for(client):
-    client.get("/attendance")
+    client.get("/attendance/status")
     with client.session_transaction() as sess:
         return attendance_service.kiosks.get(sess["attendance_token"])
 
 
 def test_kiosk_check_in_flow(client, db):
-    pid = add_person(db, "Elise", "Mucyo", "0781234567", fake_encoding(1))
+    pid = add_member_person(client, db, "Elise", "Mucyo", "0781234567", fake_encoding(1))
     kiosk = kiosk_for(client)
-    assert client.get("/attendance/status").get_json() == {"state": "idle", "done": False}
+    assert client.get("/attendance/status").get_json() == {
+        "state": "idle", "done": False, "window": {"state": "open", "message": "Your organization has no schedule, so check-in is open."}}
     match = default_gallery().match(fake_encoding(1))
     assert match.status == "known" and match.name == "Elise M."
     for _ in range(kiosk_mod.CONFIRM_FRAMES):
@@ -238,7 +241,7 @@ def test_kiosk_check_in_flow(client, db):
 
 def test_kiosk_without_liveness(client, db, monkeypatch):
     monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
-    add_person(db, "Elise", "Mucyo", None, fake_encoding(1))
+    add_member_person(client, db, "Elise", "Mucyo", None, fake_encoding(1))
     kiosk = kiosk_for(client)
     match = default_gallery().match(fake_encoding(1))
     for _ in range(kiosk_mod.CONFIRM_FRAMES):
@@ -247,13 +250,16 @@ def test_kiosk_without_liveness(client, db, monkeypatch):
 
 
 def press_done(client, **kwargs):
-    return client.post("/attendance/done", data={"csrf_token": csrf_from(client, "/attendance")}, **kwargs)
+    return client.post("/attendance/done", data={"csrf_token": csrf_from(client, "/account")}, **kwargs)
 
 
 def check_in_without_liveness(client, db, monkeypatch, seed=1):
     """Recognise one registered person at this browser's kiosk. Returns (person_id, kiosk)."""
     monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
-    pid = add_person(db, "Elise", "Mucyo", None, fake_encoding(seed))
+    if not attendance_token(client):
+        pid = add_member_person(client, db, "Elise", "Mucyo", None, fake_encoding(seed))
+    else:
+        pid = db.execute("SELECT id FROM people WHERE first_name = 'Elise'")[0]["id"]
     kiosk = kiosk_for(client)
     match = default_gallery().match(fake_encoding(seed))
     for _ in range(kiosk_mod.CONFIRM_FRAMES):
@@ -266,7 +272,8 @@ def attendance_token(client):
         return sess.get("attendance_token")
 
 
-def test_done_without_check_in_is_not_confirmed(client):
+def test_done_without_check_in_is_not_confirmed(client, db):
+    add_member_person(client, db, "Elise", "Mucyo", None, fake_encoding(1))
     kiosk_for(client)
     response = press_done(client)
     assert response.status_code == 302 and response.headers["Location"].endswith("/attendance")
@@ -274,7 +281,8 @@ def test_done_without_check_in_is_not_confirmed(client):
     assert "couldn&#39;t confirm" in html or "couldn't confirm" in html
 
 
-def test_done_button_starts_disabled(client):
+def test_done_button_starts_disabled(client, db):
+    add_member_person(client, db, "Elise", "Mucyo", None, fake_encoding(1))
     html = client.get("/attendance").get_data(as_text=True)
     assert 'id="kiosk-done"' in html and 'type="submit" disabled' in html
     assert 'action="/attendance/done" method="post"' in html
@@ -282,6 +290,7 @@ def test_done_button_starts_disabled(client):
 
 def test_done_status_follows_first_time_check_in(client, db, monkeypatch):
     monkeypatch.setattr(attendance_service, "LIVENESS_CHALLENGES", None)
+    add_member_person(client, db, "Elise", "Mucyo", None, fake_encoding(1))
     kiosk_for(client)
     assert client.get("/attendance/status").get_json()["done"] is False
     check_in_without_liveness(client, db, monkeypatch)
@@ -292,10 +301,11 @@ def test_done_confirms_and_ends_the_kiosk_session(client, db, monkeypatch):
     check_in_without_liveness(client, db, monkeypatch)
     token = attendance_token(client)
     response = press_done(client)
-    assert response.status_code == 302 and response.headers["Location"].endswith("/")
+    assert response.status_code == 302 and response.headers["Location"].endswith("/attendance")
     assert attendance_token(client) is None
     assert attendance_service.kiosks.get(token, create=False) is None
-    assert "received, Elise M." in client.get("/").get_data(as_text=True)
+    html = client.get("/attendance").get_data(as_text=True)
+    assert "received, Elise M." in html and "You checked in today at" in html
 
 
 def test_done_is_disabled_and_rejected_when_already_checked_in(client, db, monkeypatch):

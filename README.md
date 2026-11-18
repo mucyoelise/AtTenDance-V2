@@ -129,7 +129,7 @@ python -m flask --app app make-cert            # self-signed certificate for loc
 TLS_CERT=certs/cert.pem TLS_KEY=certs/key.pem gunicorn -c deploy/gunicorn.conf.py
 ```
 
-Then open `https://<this computer's address>:8001/attendance` on each kiosk device and accept the certificate warning once. `make-cert` prints the addresses it covers; add others with `--host name-or-ip`. Gunicorn loads `.env` itself, and turns on secure cookies when serving HTTPS.
+Then open `https://<this computer's address>:8001/attendance` on each device and accept the certificate warning once. Members sign in there with their own account to check in. `make-cert` prints the addresses it covers; add others with `--host name-or-ip`. Gunicorn loads `.env` itself, and turns on secure cookies when serving HTTPS.
 
 AtTenDance keeps kiosk state and the face cache in memory, so it runs as **one** Gunicorn worker process with several threads (`THREADS`, default 8). Face analysis is CPU-bound: `MAX_PARALLEL_ANALYSES` (default: the number of CPU cores) caps how many frames are analysed at once, and kiosks back off briefly when the server is busy. Expect each analysis to take 0.1–0.3 s per frame on a typical laptop CPU.
 
@@ -197,7 +197,8 @@ See DESIGN.md, "Code layout", for the rules between these layers.
 - Phone numbers come from the person's current profile, so editing a contact updates what is shown in attendance records and future exports.
 - A person can be edited, or removed together with their attendance history.
 - Registration requires explicit consent and a single face in view. The camera captures 3 to 5 face samples from slightly different angles, guided by prompts under the preview, and rejects samples that are too small, dark, bright or blurry. A face that is already registered cannot be registered again.
-- The attendance kiosk confirms a check-in automatically once the same person is recognized in 3 consecutive analyzed frames, then shows "Welcome, Elise M.! You are checked in at 08:15 AM." Faces that are only a near match are asked to hold still instead of being recorded.
+- Members **sign in to check in**. The **Mark attendance** page shows today's session and the coming week's, and opens the camera only during the organization's check-in window (also enforced on the server). A check-in only counts if the face matches the signed-in member's own registered face; another person's face never checks anyone in.
+- The check-in camera confirms a check-in automatically once the member is recognized in 3 consecutive analyzed frames, then shows "Welcome, Elise M.! You are checked in at 08:15 AM." Faces that are only a near match are asked to hold still instead of being recorded.
 - Before recording a check-in, the kiosk asks the recognized person to blink (and, in `challenge` mode, to turn their head to a randomly chosen side), so a printed photo or a still image on a phone cannot check in. Only one person is checked at a time. Failed attempts are recorded in the audit log.
 - Registration records which version of the consent text the person agreed to and when. Known People shows the consent date and the number of stored face samples.
 - The **Privacy** page shows the encryption, liveness and retention settings, and an audit log of logins, changes to people, exports, failed liveness checks and retention clean-ups.
