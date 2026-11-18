@@ -13,7 +13,7 @@
     <h3 class="mb-0">Members</h3>
     <span class="badge rounded-pill count-badge">{{ members|length }}</span>
   </div>
-  <p class="text-start">People join with your <a href="{{ url_for('organizations.settings') }}">invite code</a> as members. Removing a member deletes their face samples and keeps their attendance history in Known People.</p>
+  <p class="text-start">People join with your <a href="{{ url_for('organizations.settings') }}">invite code</a> as members. Removing a member deletes their face samples and keeps their attendance history in Known People. Administrators must use two-step verification; to remove one, make them a member first. Your organization always keeps at least one administrator.</p>
   {% if members %}
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">
@@ -38,8 +38,12 @@
           <td>
             {% if m.role == "member" %}
             {% if m.status == "pending" %}{{ member_button(m, "approve", "Approve", "btn") }}{% endif %}
+            {% if m.status == "active" %}{{ member_button(m, "promote", "Make administrator", "btn btn-outline") }}{% endif %}
             {% if m.samples %}{{ member_button(m, "reset-face", "Reset face", "btn btn-outline") }}{% endif %}
             {{ member_button(m, "remove", "Remove", "btn btn-outline") }}
+            {% else %}
+            {% if admin_count > 1 %}{{ member_button(m, "demote", "Step down" if m.id == me.id else "Make member", "btn btn-outline") }}{% endif %}
+            {% if m.samples %}{{ member_button(m, "reset-face", "Reset face", "btn btn-outline") }}{% endif %}
             {% endif %}
           </td>
         </tr>

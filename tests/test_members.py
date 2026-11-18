@@ -258,10 +258,10 @@ def test_admin_removes_a_member(member, admin, db):
 def test_admins_cannot_be_removed_or_changed_from_the_members_page(admin, db):
     other_admin = make_user("second@example.org", role="admin")
     token = csrf_from(admin, "/members")
-    for action in ("remove", "approve", "reset-face"):
+    for action in ("remove", "approve", "reset-face", "promote"):
         admin.post(f"/members/{other_admin}/{action}", data={"csrf_token": token})
     assert accounts.membership_of(other_admin)["role"] == "admin"
-    assert admin.post(f"/members/{other_admin}/promote", data={"csrf_token": token}).status_code == 404
+    assert admin.post(f"/members/{other_admin}/make-owner", data={"csrf_token": token}).status_code == 404
 
 
 def test_members_page_shows_only_this_organization(admin, db):

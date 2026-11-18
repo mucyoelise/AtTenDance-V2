@@ -33,7 +33,7 @@
   {% endif %}
   {% if active and membership.role == 'member' %}
   {% if person and person.samples %}
-  <p>Your face is registered. <a href="{{ url_for('kiosk.attendance_page') }}">Mark attendance</a></p>
+  <p>Your face is registered. <a href="{{ url_for('kiosk.attendance_page') }}">Mark attendance</a> · <a href="{{ url_for('members.own_attendance') }}">See my attendance</a></p>
   {% else %}
   <p class="alert alert-info">Register your face so you can check in. <a class="btn btn-sm" href="{{ url_for('members.own_face') }}">Register my face</a></p>
   {% endif %}

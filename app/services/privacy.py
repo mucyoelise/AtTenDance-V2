@@ -55,6 +55,8 @@ AUDIT_ACTIONS = {
     "mfa_reset_by_owner": "Two-step verification reset by the platform owner",
     "admin_invited": "Administrator invited by email",
     "admin_invite_accepted": "Administrator invitation accepted",
+    "member_promoted": "Member made an administrator",
+    "admin_demoted": "Administrator made a member",
     "organization_requested": "Organization requested",
     "organization_approved": "Organization approved",
     "organization_rejected": "Organization request declined",

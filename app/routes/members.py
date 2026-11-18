@@ -143,14 +143,16 @@ def own_face_status():
 
 # ---------------------------------------------------------------- admin: members
 
-MEMBER_ACTIONS = {"approve": "member_approved", "remove": "member_removed", "reset-face": "member_face_reset"}
+MEMBER_ACTIONS = {"approve": "member_approved", "remove": "member_removed", "reset-face": "member_face_reset",
+                  "promote": "member_promoted", "demote": "admin_demoted"}
 
 
 @bp.route("/members")
 @org_admin_required
 def member_list():
     org_id = current_org_id()
-    return render_template("members.html", members=members.members_of(org_id), me=current_user())
+    return render_template("members.html", members=members.members_of(org_id), me=current_user(),
+                           admin_count=members.admin_count(org_id))
 
 
 @bp.route("/members/<int:user_id>/<action>", methods=["POST"])
@@ -168,12 +170,34 @@ def member_action(user_id, action):
         elif action == "remove":
             members.remove(org_id, user_id)
             message = f"{member['name']} was removed. Their attendance history is kept in Known People."
-        else:
+        elif action == "reset-face":
             members.reset_face(org_id, user_id)
             message = f"{member['name']}'s face samples were deleted. They can register again from their account."
+        elif action == "promote":
+            members.promote(org_id, user_id)
+            message = (f"{member['name']} is now an administrator. They set up two-step verification "
+                       "the next time they open AtTenDance.")
+        else:
+            members.demote(org_id, user_id)
+            message = f"{member['name']} is now a member."
     except members.MemberError as error:
         flash(str(error), "danger")
         return redirect(url_for("members.member_list"))
     log_event(MEMBER_ACTIONS[action], member_user_id=user_id, email=member["email"])
     flash(message)
+    if action == "demote" and user_id == g.user["id"]:
+        return redirect(url_for("auth.account"))   # no longer an admin: the Members page is closed
     return redirect(url_for("members.member_list"))
+
+
+# ---------------------------------------------------------------- your own attendance
+
+@bp.route("/account/attendance")
+@member_required
+def own_attendance():
+    """The signed-in person's own check-ins and absences (never anyone else's: the record
+    comes from their account, not from the URL)."""
+    org_id = current_org_id()
+    person = people.of_user(org_id, g.user["id"])
+    history = people.history(org_id, person) if person else None
+    return render_template("my_attendance.html", person=person, **(history or {}))

@@ -87,6 +87,7 @@ def create_app():
     app.jinja_env.globals.update(
         csrf_token=csrf_token, camera_source=lambda: config.CAMERA_SOURCE,
         is_org_admin=auth.is_org_admin, is_platform_owner=auth.is_platform_owner,
+        active_membership=auth.active_membership,
         signed_in=auth.signed_in, current_user=auth.current_user, page_messages=page_messages,
         csp_nonce=csp_nonce)
     return app

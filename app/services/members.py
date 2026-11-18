@@ -1,5 +1,5 @@
 """Members: joining an organization with its invite code, and an admin's
-approvals, removals and face resets.
+approvals, removals, face resets, promotions and demotions.
 
 An invite code only ever creates a 'member' membership: the role is fixed
 here and never taken from the request.
@@ -8,7 +8,7 @@ from app.models import organizations as org_model
 from app.models import people as people_model
 from app.models import users as users_model
 from app.models.db import transaction
-from app.services import accounts
+from app.services import accounts, notifications
 from app.services.faces import galleries
 from app.services.organizations import INVITE_LENGTH, normalize_invite_code
 
@@ -89,6 +89,40 @@ def reset_face(org_id, user_id):
         raise MemberError("That member has no registered face to reset.")
     galleries.invalidate(org_id)
     return deleted
+
+
+def admin_count(org_id):
+    """Administrators who can sign in."""
+    return users_model.active_admin_count(org_id)
+
+
+def promote(org_id, user_id):
+    """Make an approved member an administrator. They must set up two-step verification
+    before they can open anything else (the enrollment gate)."""
+    member = users_model.member(org_id, user_id)
+    user = accounts.get_user(user_id)
+    if not member or member["role"] != "member":
+        raise MemberError("Only members of your organization can be made administrators.")
+    if member["status"] != "active":
+        raise MemberError("Approve this person as a member first.")
+    if not user["email_verified_at"] or user["disabled_at"]:
+        raise MemberError("This account cannot be made an administrator (email not verified, or disabled).")
+    if not users_model.promote_member(org_id, user_id):
+        raise MemberError("That member could not be made an administrator. Reload the page and try again.")
+    notifications.promoted(user, accounts.membership_of(user_id)["org_name"])
+
+
+def demote(org_id, user_id):
+    """Make an administrator a member again. Never the organization's last administrator
+    who can sign in (there would be nobody left to manage it)."""
+    member = users_model.member(org_id, user_id)
+    if not member or member["role"] != "admin":
+        raise MemberError("That person is not an administrator of your organization.")
+    if not users_model.demote_admin(org_id, user_id):
+        raise MemberError("This is your organization's last administrator. Make someone else an "
+                          "administrator first.")
+    user = accounts.get_user(user_id)
+    notifications.demoted(user, accounts.membership_of(user_id)["org_name"])
 
 
 def set_join_approval(org_id, required):

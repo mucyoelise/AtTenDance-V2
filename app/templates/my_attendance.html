@@ -1,0 +1,47 @@
+{% extends "layout.html" %}
+{% from "_macros.html" import status_badge, stat_tile %}
+{% block title %}My attendance{% endblock %}
+{% block main %}
+<div class="list-card text-start">
+  <div class="list-header">
+    <h3 class="mb-0">My attendance</h3>
+  </div>
+  {% if not person %}
+  <p>You have no attendance record yet. <a href="{{ url_for('members.own_face') }}">Register your face</a> so you can check in; your check-ins then appear here.</p>
+  {% else %}
+  <h4 class="section-title">Last 90 days</h4>
+  <div class="kpi-row kpi-row--compact">
+    {{ stat_tile("Attendance rate", stats.rate|percent, stats.present ~ " of " ~ stats.expected ~ " session days", hero=True) }}
+    {{ stat_tile("Late arrivals", stats.late, ("average %.0f min"|format(stats.average_minutes_late)) if stats.late else None) }}
+    {{ stat_tile("Absences in a row", stats.consecutive_absences) }}
+  </div>
+  {% if not schedule_configured %}
+    <p class="form-text">Your organization has not set a schedule yet, so lateness and absences are not shown.</p>
+  {% endif %}
+
+  <h4 class="section-title">History</h4>
+  {% if history %}
+    <div class="table-responsive">
+      <table class="table align-middle mb-0">
+        <thead><tr><th scope="col">Date</th><th scope="col">Check-in</th><th scope="col">Status</th></tr></thead>
+        <tbody>
+          {% for day, status, minutes_late, time in history %}
+            <tr>
+              <td class="text-nowrap">{{ day.strftime("%a %d %b %Y") }}</td>
+              <td>{{ time|clock_time if time else "—" }}</td>
+              <td>{{ status_badge(status, minutes_late) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="form-text mt-2">Up to 60 most recent days in the last 90 days. If something looks wrong, ask your organization's administrator.</p>
+  {% else %}
+    <div class="empty-state"><p class="mb-1"><strong>No attendance in the last 90 days</strong></p></div>
+  {% endif %}
+  {% endif %}
+  <div class="list-actions">
+    <a class="btn btn-outline" href="{{ url_for('auth.account') }}">Back to your account</a>
+  </div>
+</div>
+{% endblock %}
