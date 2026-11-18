@@ -59,7 +59,7 @@ def test_register_page_uses_browser_camera(admin):
 def test_attendance_frame_without_faces(client):
     response = post_frame(client, camera_token(client))
     assert response.status_code == 200
-    assert response.get_json() == {"faces": [], "width": 320, "height": 240, "status": {"state": "idle"}}
+    assert response.get_json() == {"faces": [], "width": 320, "height": 240, "status": {"state": "idle", "done": False}}
 
 
 def test_attendance_frames_check_a_person_in(client, db, monkeypatch):
@@ -72,6 +72,7 @@ def test_attendance_frames_check_a_person_in(client, db, monkeypatch):
         data = post_frame(client, token).get_json()
     assert data["faces"] == [{"box": [20, 120, 120, 20], "label": "Ana U. - checked in", "color": "#2e944b"}]
     assert data["status"]["state"] == "confirmed" and data["status"]["name"] == "Ana U."
+    assert data["status"]["done"] is True, "a first-time check-in enables Done"
     assert db.execute("SELECT person_id FROM attendance")[0]["person_id"] == pid
 
 

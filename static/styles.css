@@ -495,6 +495,7 @@ main .btn.btn-danger:hover {
 .kiosk-status[data-state="uncertain"] { background: #fff4d6; border-color: #f0c75e; color: #6b4e00; }
 .kiosk-status[data-state="unknown"] { background: rgba(234, 67, 59, .08); border-color: rgba(234, 67, 59, .35); color: #9b1c16; }
 .kiosk-status[data-state="confirmed"] { background: rgba(46, 148, 75, .12); border-color: rgba(46, 148, 75, .45); color: #1d6332; }
+.kiosk-done-hint { margin: .6rem auto 0; max-width: 40rem; font-size: .9rem; opacity: .75; }
 
 .enroll-progress { margin-top: .9rem; text-align: start; }
 .enroll-progress__bar {

@@ -1,3 +1,5 @@
+import dataclasses
+
 import numpy as np
 
 import app as app_module
@@ -208,21 +210,24 @@ def kiosk_for(client):
 def test_kiosk_check_in_flow(client, db):
     pid = add_person(db, "Elise", "Mucyo", "0781234567", fake_encoding(1))
     kiosk = kiosk_for(client)
-    assert client.get("/attendance/status").get_json() == {"state": "idle"}
+    assert client.get("/attendance/status").get_json() == {"state": "idle", "done": False}
     match = app_module.gallery.match(fake_encoding(1))
     assert match.status == "known" and match.name == "Elise M."
     for _ in range(recognition.CONFIRM_FRAMES):
         kiosk.observe([recognition.FaceObservation(None, match, OPEN_EYES)])
-    assert client.get("/attendance/status").get_json()["prompt"] == liveness.PROMPTS[liveness.BLINK]
+    status = client.get("/attendance/status").get_json()
+    assert status["prompt"] == liveness.PROMPTS[liveness.BLINK]
+    assert status["done"] is False, "Done stays disabled until the liveness check passes"
     assert not db.execute("SELECT id FROM attendance"), "nothing is recorded before the blink"
     for signals in (OPEN_EYES, CLOSED_EYES, OPEN_EYES):
         kiosk.observe([recognition.FaceObservation(None, match, signals)])
     status = client.get("/attendance/status").get_json()
     assert status["state"] == "confirmed" and status["name"] == "Elise M." and status["already"] is False
+    assert status["done"] is True
     assert status["time"].endswith(("AM", "PM"))
     assert len(db.execute("SELECT id FROM attendance WHERE person_id = ?", pid)) == 1
 
-    response = client.get("/attendance/done", follow_redirects=True)
+    response = press_done(client, follow_redirects=True)
     assert "received, Elise M." in response.get_data(as_text=True)
 
 
@@ -236,10 +241,115 @@ def test_kiosk_without_liveness(client, db, monkeypatch):
     assert client.get("/attendance/status").get_json()["state"] == "confirmed"
 
 
+def press_done(client, **kwargs):
+    return client.post("/attendance/done", data={"csrf_token": csrf_from(client, "/attendance")}, **kwargs)
+
+
+def check_in_without_liveness(client, db, monkeypatch, seed=1):
+    """Recognise one registered person at this browser's kiosk. Returns (person_id, kiosk)."""
+    monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
+    pid = add_person(db, "Elise", "Mucyo", None, fake_encoding(seed))
+    kiosk = kiosk_for(client)
+    match = app_module.gallery.match(fake_encoding(seed))
+    for _ in range(recognition.CONFIRM_FRAMES):
+        kiosk.observe([recognition.FaceObservation(None, match)])
+    return pid, kiosk
+
+
+def attendance_token(client):
+    with client.session_transaction() as sess:
+        return sess.get("attendance_token")
+
+
 def test_done_without_check_in_is_not_confirmed(client):
     kiosk_for(client)
-    html = client.get("/attendance/done", follow_redirects=True).get_data(as_text=True)
+    response = press_done(client)
+    assert response.status_code == 302 and response.headers["Location"].endswith("/attendance")
+    html = client.get("/attendance").get_data(as_text=True)
     assert "couldn&#39;t confirm" in html or "couldn't confirm" in html
+
+
+def test_done_button_starts_disabled(client):
+    html = client.get("/attendance").get_data(as_text=True)
+    assert 'id="kiosk-done"' in html and 'type="submit" disabled' in html
+    assert 'action="/attendance/done" method="post"' in html
+
+
+def test_done_status_follows_first_time_check_in(client, db, monkeypatch):
+    monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
+    kiosk_for(client)
+    assert client.get("/attendance/status").get_json()["done"] is False
+    check_in_without_liveness(client, db, monkeypatch)
+    assert client.get("/attendance/status").get_json()["done"] is True
+
+
+def test_done_confirms_and_ends_the_kiosk_session(client, db, monkeypatch):
+    check_in_without_liveness(client, db, monkeypatch)
+    token = attendance_token(client)
+    response = press_done(client)
+    assert response.status_code == 302 and response.headers["Location"].endswith("/")
+    assert attendance_token(client) is None
+    assert app_module.kiosks.get(token, create=False) is None
+    assert "received, Elise M." in client.get("/").get_data(as_text=True)
+
+
+def test_done_is_disabled_and_rejected_when_already_checked_in(client, db, monkeypatch):
+    pid, _ = check_in_without_liveness(client, db, monkeypatch)
+    press_done(client)
+    # Same person again later today, on a fresh kiosk page.
+    kiosk = kiosk_for(client)
+    match = app_module.gallery.match(fake_encoding(1))
+    for _ in range(recognition.CONFIRM_FRAMES):
+        kiosk.observe([recognition.FaceObservation(None, match)])
+    status = client.get("/attendance/status").get_json()
+    assert status["already"] is True and status["done"] is False
+    token = attendance_token(client)
+    response = press_done(client)
+    assert response.headers["Location"].endswith("/attendance")
+    assert attendance_token(client) == token, "a rejected Done keeps the kiosk session"
+    html = client.get("/attendance").get_data(as_text=True)
+    assert "already checked in today, so there is nothing new to confirm" in html
+    assert len(db.execute("SELECT id FROM attendance WHERE person_id = ?", pid)) == 1
+
+
+def test_done_rejected_after_confirmation_window(client, db, monkeypatch):
+    _, kiosk = check_in_without_liveness(client, db, monkeypatch)
+    late = app_module.DONE_CONFIRMATION_SECONDS + 1
+    kiosk.confirmation = dataclasses.replace(kiosk.confirmation, at=kiosk.confirmation.at - late)
+    assert client.get("/attendance/status").get_json()["done"] is False
+    assert press_done(client).headers["Location"].endswith("/attendance")
+    assert attendance_token(client) is not None
+
+
+def test_done_rejected_when_check_in_is_not_from_today(client, db, monkeypatch):
+    pid, _ = check_in_without_liveness(client, db, monkeypatch)
+    # The check-in happened just before midnight: today's row does not exist.
+    db.execute("UPDATE attendance SET date = ? WHERE person_id = ?", "2000-01-01", pid)
+    assert client.get("/attendance/status").get_json()["done"] is False
+    assert press_done(client).headers["Location"].endswith("/attendance")
+
+
+def test_done_rejected_when_attendance_row_was_removed(client, db, monkeypatch):
+    pid, _ = check_in_without_liveness(client, db, monkeypatch)
+    db.execute("DELETE FROM attendance WHERE person_id = ?", pid)
+    assert client.get("/attendance/status").get_json()["done"] is False
+    assert press_done(client).headers["Location"].endswith("/attendance")
+
+
+def test_done_requires_csrf_token(client, db, monkeypatch):
+    check_in_without_liveness(client, db, monkeypatch)
+    response = client.post("/attendance/done")
+    assert response.status_code == 400
+    assert attendance_token(client) is not None, "nothing is consumed without a valid token"
+
+
+def test_done_get_reopens_the_kiosk_without_consuming_it(client, db, monkeypatch):
+    check_in_without_liveness(client, db, monkeypatch)
+    token = attendance_token(client)
+    response = client.get("/attendance/done")
+    assert response.status_code == 302 and response.headers["Location"].endswith("/attendance")
+    assert attendance_token(client) == token
+    assert client.get("/attendance/status").get_json()["done"] is True
 
 
 def test_record_attendance_is_once_per_day(db):
