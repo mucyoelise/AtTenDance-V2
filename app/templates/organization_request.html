@@ -1,0 +1,53 @@
+{% extends "layout.html" %}
+{% block title %}Register an organization{% endblock %}
+{% block main %}
+<form method="post" class="form-card text-start">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <h3 class="form-title">Register an organization</h3>
+  <p class="form-text">The platform owner reviews every request. Once it is approved, you become the organization's administrator and receive its invite code for members.</p>
+
+  <div class="mb-3">
+    <label class="form-label" for="org_name">Organization name</label>
+    <input class="form-control" id="org_name" name="org_name" maxlength="100" required value="{{ form.org_name }}"
+           autocomplete="organization">
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="timezone">Time zone</label>
+    <select class="form-select" id="timezone" name="timezone" required>
+      {% set selected = form.timezone or default_zone %}
+      {% for zone in zones %}<option value="{{ zone }}"{% if zone == selected %} selected{% endif %}>{{ zone }}</option>{% endfor %}
+    </select>
+    <div class="form-text">Check-in times and dates use this time zone.</div>
+  </div>
+
+  {% if user %}
+  <p>The request will be made from your account, <strong>{{ user.email }}</strong>.</p>
+  {% else %}
+  <h4 class="h5 mt-4">Your administrator account</h4>
+  <div class="mb-3">
+    <label class="form-label" for="name">Your name</label>
+    <input class="form-control" id="name" name="name" maxlength="100" required value="{{ form.name }}" autocomplete="name">
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="email">Email</label>
+    <input class="form-control" id="email" name="email" type="email" maxlength="254" required value="{{ form.email }}"
+           autocomplete="email">
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="password">Password</label>
+    <input class="form-control" id="password" name="password" type="password" minlength="{{ min_length }}" maxlength="256"
+           required autocomplete="new-password">
+    <div class="form-text">At least {{ min_length }} characters.</div>
+  </div>
+  <div class="mb-2">
+    <label class="form-label" for="confirm_password">Confirm password</label>
+    <input class="form-control" id="confirm_password" name="confirm_password" type="password" minlength="{{ min_length }}"
+           maxlength="256" required autocomplete="new-password">
+  </div>
+  {% endif %}
+
+  <div class="form-actions">
+    <button class="btn btn-primary" type="submit">Send request</button>
+  </div>
+</form>
+{% endblock %}

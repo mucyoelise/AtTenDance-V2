@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% block title %}Organization{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">{{ org.name }}</h3>
+  <dl class="account-details">
+    <dt>Organization ID</dt><dd><code>{{ org.slug }}</code></dd>
+    <dt>Time zone</dt><dd>{{ org.timezone }}</dd>
+  </dl>
+
+  <h4 class="h5 mt-4">Invite code for members</h4>
+  {% if invite_code %}
+  <p class="invite-code"><code>{{ invite_code }}</code></p>
+  <p class="form-text">Share this code with your employees or students so they can create member accounts in {{ org.name }}. It never gives administrator access. Anyone with the code can join, so create a new one if it has been shared too widely.</p>
+  {% else %}
+  <p>Joining with a code is turned off. Create a code to let people join.</p>
+  {% endif %}
+  <form method="post" class="form-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn" type="submit" name="action" value="rotate">{{ "Create a new code" if invite_code else "Create a code" }}</button>
+    {% if invite_code %}<button class="btn btn-outline" type="submit" name="action" value="disable">Turn off joining</button>{% endif %}
+  </form>
+</div>
+{% endblock %}

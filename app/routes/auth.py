@@ -8,6 +8,7 @@ from app.security import throttle
 from app.security.auth import (account_required, is_org_admin, is_platform_owner, legacy_login_enabled,
                                log_event, sign_in, sign_in_legacy)
 from app.services import accounts
+from app.services import organizations as orgs
 
 bp = Blueprint("auth", __name__)
 
@@ -88,5 +89,6 @@ def account():
                 log_event("password_changed")
                 flash("Password changed. Your other sessions have been signed out.")
                 return redirect(url_for("auth.account"))
-    return render_template("account.html", user=g.user, membership=g.membership,
-                           min_length=accounts.PASSWORD_MIN_LENGTH)
+    org_request = None if g.membership or g.user["is_platform_owner"] else orgs.latest_request_by(g.user["id"])
+    return render_template("account.html", user=g.user, membership=g.membership, org_request=org_request,
+                           can_request=orgs.can_request(g.user), min_length=accounts.PASSWORD_MIN_LENGTH)

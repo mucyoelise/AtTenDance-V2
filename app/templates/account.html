@@ -15,6 +15,14 @@
     <dt>Organization</dt><dd>None yet</dd>
     {% endif %}
   </dl>
+  {% if org_request and org_request.status == 'pending' %}
+  <p class="alert alert-info">Your request for <strong>{{ org_request.name }}</strong> is waiting for the platform owner's approval. You will become its administrator once it is approved.</p>
+  {% elif org_request and org_request.status == 'rejected' %}
+  <p class="alert alert-warning">Your request for <strong>{{ org_request.name }}</strong> was declined.{% if org_request.review_note %} Reason: {{ org_request.review_note }}{% endif %}</p>
+  {% endif %}
+  {% if can_request %}
+  <p><a class="btn btn-outline" href="{{ url_for('organizations.request_organization') }}">Register an organization</a></p>
+  {% endif %}
   {% if membership and membership.org_status != 'active' %}
   <p class="alert alert-warning">Your organization is {{ membership.org_status }}, so its pages are not available.</p>
   {% endif %}
