@@ -5,9 +5,11 @@ from flask import Blueprint, flash, g, jsonify, redirect, render_template, reque
 from app.errors import apology
 from app.models.db import transaction
 from app.recognition.enrollment import ENROLL_MIN_SAMPLES
-from app.routes.helpers import notify, session_token
+from app.messages import notify
+from app.routes.helpers import session_token
 from app.security import throttle
-from app.security.auth import current_org_id, current_user, log_event, member_required, org_admin_required, sign_in
+from app.security.auth import (current_org_id, current_user, log_event, member_required, org_admin_required,
+                               recent_auth_required, sign_in)
 from app.security.face_encryption import encryption_enabled
 from app.services import accounts, members, people, privacy
 
@@ -151,6 +153,7 @@ def member_list():
 
 @bp.route("/members/<int:user_id>/<action>", methods=["POST"])
 @org_admin_required
+@recent_auth_required
 def member_action(user_id, action):
     org_id = current_org_id()
     member = members.get_member(org_id, user_id)

@@ -19,11 +19,12 @@ from app import config
 from app.cli import COMMANDS
 from app.routes import BLUEPRINTS
 from app.errors import apology
-from app.routes.helpers import TEMPLATE_FILTERS, page_messages
-from app.security import auth
+from app.messages import page_messages
+from app.routes.helpers import TEMPLATE_FILTERS
+from app.security import auth, sessions
 from app.security.csrf import csrf_protect, csrf_token, set_visitor_cookie
 from app.security.headers import csp_nonce, security_headers
-from app.services import privacy
+from app.services import privacy, tokens
 
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP_VERSION = open(os.path.join(PROJECT_DIR, "VERSION")).read().strip()
@@ -46,6 +47,11 @@ def purge_daily():
         privacy.purge_expired(today)
     except Exception:
         current_app.logger.exception("Retention purge failed")
+    try:
+        tokens.delete_stale()
+        sessions.delete_stale()
+    except Exception:
+        current_app.logger.exception("Clean-up of old sign-in tokens and sessions failed")
 
 
 def too_large(error):

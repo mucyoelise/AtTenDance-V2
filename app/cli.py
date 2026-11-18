@@ -92,6 +92,7 @@ def reset_password_command(email, password):
     if not user:
         raise click.ClickException("No account with that email.")
     accounts.set_password(user["id"], password)
+    accounts.end_all_sessions(user["id"])
     membership = accounts.membership_of(user["id"])
     audit("password_reset", "cli", org_id=membership["org_id"] if membership else None, user_id=user["id"])
     click.echo(f"Password changed for {user['email']}. Their sessions have been signed out.")

@@ -9,6 +9,7 @@ Roles:
 import re
 from datetime import datetime
 
+from app.models import sessions as sessions_model
 from app.models import users as users_model
 from app.models.db import transaction
 from app.security.passwords import hash_password, verify_password
@@ -101,6 +102,25 @@ def set_password(user_id, password):
 
 def record_login(user_id):
     users_model.record_login(user_id, _now())
+
+
+def disable(user_id):
+    """Disable an account: it cannot sign in, and its sessions end on their next request."""
+    if not users_model.set_disabled(user_id, _now()):
+        raise AccountError("That account does not exist.")
+    users_model.bump_session_epoch(user_id)
+    sessions_model.revoke_all(user_id, _now())
+
+
+def end_all_sessions(user_id):
+    """Sign an account out everywhere (e.g. after a password reset)."""
+    users_model.bump_session_epoch(user_id)
+    return sessions_model.revoke_all(user_id, _now())
+
+
+def enable(user_id):
+    if not users_model.set_disabled(user_id, None):
+        raise AccountError("That account does not exist.")
 
 
 # ---------------------------------------------------------------- memberships

@@ -39,6 +39,8 @@
   {% endif %}
   {% endif %}
 
+  <p><a class="btn btn-outline btn-sm" href="{{ url_for('auth.security') }}">Devices where you're signed in</a></p>
+
   <form method="post">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <h4 class="h5 mt-4">Change password</h4>

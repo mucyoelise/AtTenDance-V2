@@ -1,4 +1,4 @@
--- AtTenDance schema, version 9 (tracked in PRAGMA user_version).
+-- AtTenDance schema, version 10 (tracked in PRAGMA user_version).
 -- Apply with `flask --app app init-db`. The app also applies it on startup.
 
 -- Each organization keeps its own people, schedule and attendance. Anyone
@@ -53,8 +53,62 @@ CREATE TABLE IF NOT EXISTS users (
     -- session of this user.
     session_epoch INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
-    last_login_at TEXT
+    last_login_at TEXT,
+    -- When the owner of the address confirmed it. Unverified accounts can only
+    -- reach the verification page.
+    email_verified_at TEXT,
+    -- Set when the account is disabled: it cannot sign in and its sessions end.
+    disabled_at TEXT,
+    -- Authenticator-app (TOTP) secret, encrypted with SECRETS_ENCRYPTION_KEY;
+    -- never stored in plaintext. mfa_last_step stops a code being used twice.
+    mfa_secret TEXT,
+    mfa_enabled_at TEXT,
+    mfa_last_step INTEGER
 );
+
+-- One-time links and codes: email verification, password reset, email change,
+-- owner setup and recovery, admin invitations. Only a SHA-256 hash of the token
+-- is stored; a token works once (used_at) and only until expires_at.
+CREATE TABLE IF NOT EXISTS auth_tokens (
+    id INTEGER PRIMARY KEY,
+    purpose TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    -- NULL only for owner setup, which happens before any account exists.
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    -- JSON with what the link is for (e.g. the new email address); never secrets.
+    data TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS auth_tokens_user ON auth_tokens(user_id, purpose);
+
+-- MFA recovery codes: hashes only, each usable once.
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    used_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS recovery_codes_user ON recovery_codes(user_id);
+
+-- One row per signed-in browser or device, so people can see where they are
+-- signed in and sign other devices out. id is a random value kept only in the
+-- server-side session.
+CREATE TABLE IF NOT EXISTS user_sessions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    ip TEXT,
+    user_agent TEXT,
+    revoked_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS user_sessions_user ON user_sessions(user_id, revoked_at);
 
 -- A user's role in their organization. user_id is the key: one organization
 -- per user. The role is only ever set by the server (the platform owner

@@ -5,7 +5,7 @@ from app.recognition.enrollment import ENROLL_MIN_SAMPLES
 from app.recognition.gallery import display_name
 from app.errors import apology
 from app.routes.helpers import session_token
-from app.security.auth import current_org_id, log_event, org_admin_required
+from app.security.auth import current_org_id, log_event, org_admin_required, recent_auth_required
 from app.security.face_encryption import encryption_enabled
 from app.services import people, privacy
 from app.services.organizations import org_today
@@ -59,6 +59,7 @@ def edit_person(person_id):
 
 @bp.route("/remove", methods=["GET", "POST"])
 @org_admin_required
+@recent_auth_required
 def remove():
     org_id = current_org_id()
     if request.method == "POST":

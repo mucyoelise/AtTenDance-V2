@@ -1,7 +1,7 @@
 """The platform owner's pages: organizations and requests awaiting review."""
 from flask import Blueprint, flash, g, redirect, render_template, request, url_for
 
-from app.security.auth import log_event, platform_owner_required
+from app.security.auth import log_event, platform_owner_required, recent_auth_required
 from app.services import organizations as orgs
 from app.services import privacy
 
@@ -32,6 +32,7 @@ def platform_audit():
 
 @bp.route("/platform/organizations/<int:org_id>/<decision>", methods=["POST"])
 @platform_owner_required
+@recent_auth_required
 def decide(org_id, decision):
     org = orgs.get_org(org_id)
     if decision not in DECISIONS or not org:

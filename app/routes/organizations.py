@@ -3,9 +3,9 @@ from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from app import timezones
 from app.models.db import transaction
-from app.routes.helpers import notify
+from app.messages import notify
 from app.security import throttle
-from app.security.auth import current_org_id, current_user, log_event, org_admin_required, sign_in
+from app.security.auth import current_org_id, current_user, log_event, org_admin_required, recent_auth_required, sign_in
 from app.services import accounts, members
 from app.services import organizations as orgs
 
@@ -61,6 +61,7 @@ def request_organization():
 
 @bp.route("/organization", methods=["GET", "POST"])
 @org_admin_required
+@recent_auth_required
 def settings():
     """The admin's view of their organization: its ID and the members' invite code."""
     org_id = current_org_id()

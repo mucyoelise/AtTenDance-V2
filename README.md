@@ -53,6 +53,14 @@ Add any of these to `.env`:
 
 Expired records are deleted once a day while the app runs, or on demand with `python -m flask --app app purge-expired`.
 
+### Email
+
+AtTenDance sends email for account verification and password resets (set up in the following updates). Configure it in `.env` (see `.env.example`):
+
+- **Local development:** `MAIL_BACKEND=file` (the default) saves each email as a `.eml` file in `DATA_DIR/outbox` (the project folder's `outbox/` with `flask run`), readable only by your user. Open it with any mail program, or read it as text. `MAIL_BACKEND=console` writes emails to the log instead.
+- **Production:** `MAIL_BACKEND=smtp` with `MAIL_SERVER`, `MAIL_PORT`, `MAIL_SECURITY` (`starttls` or `ssl`), `MAIL_USERNAME`, `MAIL_PASSWORD` and `MAIL_FROM` from your email provider. Certificates are verified. Keep these only in `.env`, which Git ignores.
+- `PUBLIC_BASE_URL` is the address people use to reach the site (for example `https://attendance.example.org`). Links in emails are always built from it, never from the request, so nobody can make the app send links to another site. It is required with SMTP.
+
 ### Encrypting face data
 
 ```bash
@@ -114,7 +122,7 @@ In Docker, run the same commands with `docker compose exec app python -m flask -
 
 **First start.** Until an account exists, the login page shows these commands. Create the platform owner and the Default organization's first administrator before you use the app. `ADMIN_PASSWORD` from earlier versions is no longer used; you can delete it from `.env`.
 
-Passwords must be at least 12 characters and are stored as scrypt hashes. Changing a password on the **Account** page signs out that account's other sessions.
+Passwords must be at least 12 characters and are stored as scrypt hashes. Changing a password on the **Account** page signs out that account's other devices. **Account → Devices where you're signed in** lists every browser signed in to the account and can sign any of them out. Sensitive actions (the owner's decisions on organizations, approving or removing members, changing organization settings, removing a person) ask for the password again if it was last checked more than 10 minutes ago (`RECENT_AUTH_MINUTES`). A disabled account cannot sign in, and its open sessions end at once.
 
 If the camera cannot be opened, the page says why: access blocked (allow the camera for the site in the browser settings), no camera found, the camera in use by another app, or a page that is not on HTTPS. With `CAMERA_SOURCE=server`, check that the webcam is connected to the computer running Flask. You can still explore the interface without a working camera.
 

@@ -1,0 +1,42 @@
+{% extends "layout.html" %}
+{% block title %}Security{% endblock %}
+{% block main %}
+<div class="list-card text-start">
+  <div class="list-header">
+    <h3 class="mb-0">Where you're signed in</h3>
+    <span class="badge rounded-pill count-badge">{{ devices|length }}</span>
+  </div>
+  <p>If you don't recognize a device, sign it out and <a href="{{ url_for('auth.account') }}">change your password</a>.</p>
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead>
+        <tr><th scope="col">Device</th><th scope="col">Address</th><th scope="col">Signed in</th><th scope="col">Last active</th><th scope="col"><span class="visually-hidden">Action</span></th></tr>
+      </thead>
+      <tbody>
+        {% for d in devices %}
+        <tr>
+          <td>{{ d.device }}{% if d.current %} <span class="badge text-bg-success">This device</span>{% endif %}</td>
+          <td>{{ d.ip or "—" }}</td>
+          <td class="text-nowrap">{{ d.created_at.replace("T", " ") }}</td>
+          <td class="text-nowrap">{{ d.last_seen_at.replace("T", " ") }}</td>
+          <td class="text-end">
+            {% if not d.current %}
+            <form method="post" action="{{ url_for('auth.revoke_session', session_id=d.id) }}" class="m-0">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-outline" type="submit">Sign out</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if devices|length > 1 %}
+  <form method="post" action="{{ url_for('auth.revoke_other_sessions') }}" class="form-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn" type="submit">Sign out all other devices</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
