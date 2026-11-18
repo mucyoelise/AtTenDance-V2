@@ -1,0 +1,150 @@
+# AtTenDance
+
+AtTenDance is a Flask attendance app that uses face recognition to record check-ins. Kiosks use the camera of whatever device shows the check-in page (a laptop, tablet or phone), so one server can serve several kiosks. It stores face encodings in SQLite rather than camera images.
+
+## Run locally
+
+Use Python 3.14. Dependencies are pinned in `requirements.txt` (`requirements-dev.txt` adds the test tools). `dlib` builds from source on most systems and needs CMake and a C++ compiler.
+
+By default the check-in and registration pages use the **browser's camera**: the device showing the page sends camera frames to the server, which recognizes faces and answers with boxes and status. Browsers only allow the camera on `https://` pages or on `http://localhost`, so on the computer running AtTenDance plain `flask run` works; other devices need HTTPS (see [Kiosks on other devices](#kiosks-on-other-devices)). Set `CAMERA_SOURCE=server` to use the webcam plugged into the server instead, as earlier versions did.
+
+### One-time configuration
+
+From the project folder, activate the virtual environment and install the dependencies:
+
+```bash
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Create a `.env` file in the project folder, or use the existing local file. Set your administrator password and a stable, random session secret:
+
+```dotenv
+ADMIN_PASSWORD=replace-with-a-long-unique-password
+FLASK_SECRET_KEY=replace-with-a-generated-secret
+```
+
+Generate the secret once and paste the output as the `FLASK_SECRET_KEY` value:
+
+```bash
+python -c 'import secrets; print(secrets.token_hex(32))'
+```
+
+Set `SESSION_COOKIE_SECURE=1` as well if the app is served over HTTPS. Keep `.env` private. It is excluded from Git by `.gitignore`, so a new checkout needs its own configuration. Flask loads it automatically when started through the Flask CLI with `python-dotenv` installed. Restart Flask after changing these values.
+
+### Optional settings
+
+Add any of these to `.env`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `CAMERA_SOURCE` | `browser` | `browser` uses the camera of the device showing the page; `server` uses the server's own webcam. |
+| `LIVENESS_MODE` | `blink` | `blink` asks each person to blink before a check-in is recorded, so a photo cannot check in. `challenge` also asks for a randomly chosen head turn, which a pre-recorded video cannot anticipate. `off` disables the check. |
+| `LIVENESS_CAMERA_MIRRORED` | off | Set to `1` if your camera already mirrors its image and "turn left" is being detected as right. |
+| `FACE_ENCRYPTION_KEY` | none | Encrypts stored face encodings. See below. |
+| `ATTENDANCE_RETENTION_DAYS` | keep forever | Delete check-ins older than this many days. |
+| `AUDIT_RETENTION_DAYS` | `365` | Delete audit-log events older than this many days; `never` keeps them. |
+
+Expired records are deleted once a day while the app runs, or on demand with `python -m flask --app app purge-expired`.
+
+### Encrypting face data
+
+```bash
+python -m flask --app app faces generate-key     # paste the output into .env as FACE_ENCRYPTION_KEY=...
+python -m flask --app app faces encrypt          # encrypt the encodings already stored
+python -m flask --app app faces status
+```
+
+New registrations are encrypted automatically while the key is set. **Keep a copy of the key somewhere safe and separate from the database: without it, nobody can be recognized and everyone must register again.** The app refuses to start if the database holds encrypted encodings that the configured key cannot read. To stop encrypting, run `faces decrypt` with the current key, then remove it. To change keys, decrypt with the old key, set the new one, and encrypt again.
+
+### Database
+
+The app creates `attendance.db` automatically on first use. To create it ahead of time, or to upgrade a database from an older version of the app, run:
+
+```bash
+python -m flask --app app init-db
+```
+
+Upgrading copies the old file to `attendance.db.bak-<timestamp>` first. The upgrade keeps every person and check-in; if any record cannot be converted, nothing is changed. Phone numbers stored by older versions may already have lost a leading zero, so check the Known People list and edit any that look short.
+
+### Start the app
+
+Each time you open a new terminal, run these commands from the project folder:
+
+```bash
+source .venv/bin/activate
+python -m flask --app app run
+```
+
+You do not need to export the password or session secret each time. Open <http://127.0.0.1:5000/>. The public landing page lets registered people open the attendance camera without logging in. Use **Administrator login**, or open <http://127.0.0.1:5000/login>, and enter the password saved in `.env`; no username is required. If `ADMIN_PASSWORD` is not set, admin login explains the missing setup. Stop the server with `Ctrl+C`.
+
+If the camera cannot be opened, the page says why: access blocked (allow the camera for the site in the browser settings), no camera found, the camera in use by another app, or a page that is not on HTTPS. With `CAMERA_SOURCE=server`, check that the webcam is connected to the computer running Flask. You can still explore the interface without a working camera.
+
+## Kiosks on other devices
+
+Use a production server and HTTPS so tablets, phones or other computers on the network can open the check-in page with their own camera.
+
+### Without Docker
+
+```bash
+source .venv/bin/activate
+python -m flask --app app make-cert            # self-signed certificate for localhost and this computer's LAN address
+TLS_CERT=certs/cert.pem TLS_KEY=certs/key.pem gunicorn -c gunicorn.conf.py app:app
+```
+
+Then open `https://<this computer's address>:8000/attendance` on each kiosk device and accept the certificate warning once. `make-cert` prints the addresses it covers; add others with `--host name-or-ip`. Gunicorn loads `.env` itself, and turns on secure cookies when serving HTTPS.
+
+AtTenDance keeps kiosk state and the face cache in memory, so it runs as **one** Gunicorn worker process with several threads (`THREADS`, default 8). Face analysis is CPU-bound: `MAX_PARALLEL_ANALYSES` (default: the number of CPU cores) caps how many frames are analysed at once, and kiosks back off briefly when the server is busy. Expect each analysis to take 0.1–0.3 s per frame on a typical laptop CPU.
+
+### Docker
+
+> The Docker files were written without Docker available and have not been built yet. Please report anything that needs fixing.
+
+`docker-compose.yml` runs the app behind [Caddy](https://caddyserver.com/), which provides HTTPS automatically:
+
+```bash
+SITE_ADDRESS=attendance.example.org docker compose up -d --build   # a domain name: trusted certificate
+SITE_ADDRESS=192.168.1.20 docker compose up -d --build             # a LAN address: Caddy's local CA
+```
+
+The first build compiles `dlib` and takes several minutes. Configuration comes from `.env` as usual. The database, sessions and certificates live in the `attendance-data` volume (`DATA_DIR=/data`). To bring an existing database, copy `attendance.db` into the volume before the first start, for example `docker compose create app && docker compose cp attendance.db app:/data/attendance.db`, then make it writable by the container user (uid 10001). `GET /healthz` reports whether the app and its database respond.
+
+### Server settings
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `DATA_DIR` | project folder | Where `attendance.db`, `flask_session/` and `certs/` live. |
+| `BIND` | `0.0.0.0:8000` | Gunicorn listen address. |
+| `THREADS` | `8` | Gunicorn threads (requests served at once). |
+| `TLS_CERT`, `TLS_KEY` | none | Serve HTTPS directly from Gunicorn. |
+| `TRUSTED_PROXIES` | `0` | Number of reverse proxies in front of the app whose `X-Forwarded-*` headers to trust (1 behind Caddy or nginx). Without it, every request seems to come from the proxy, so one person's failed logins would lock everyone out. |
+| `MAX_PARALLEL_ANALYSES` | CPU count | Frames analysed at the same time across all kiosks. |
+
+## Tests
+
+```bash
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests use a temporary database and do not need a camera.
+
+## Features
+
+- Public visitors can mark attendance for already registered people. Administrator login protects attendance history, contact details, registration, editing, deletion, and CSV export.
+- **Schedule.** On the Schedule page, set a start time and grace period for each weekday with a session, and add exceptions for holidays or one-off start times. Check-ins later than the start time plus the grace period are late; registered people without a check-in on a session day are absent from the day they were registered. Until a schedule is set, days on which anyone checked in count as session days and nobody is marked late.
+- **Dashboard.** Attendance rate, late arrivals, average lateness and people at risk (attendance below 75%, or 3 or more absences in a row) for the last 7, 30 or 90 days or a custom range; a daily attendance-rate chart and an arrival-time chart, each with a table view; and a per-person summary, exportable as CSV.
+- Attendance can be filtered by day. The attendance list shows each attendee's last name, first name, phone number, check-in time and status (on time, or late by how many minutes), followed by everyone absent that day.
+- CSV exports include first name, last name, phone number, date, time, status and minutes late for the selected day. Values that a spreadsheet would treat as a formula are prefixed with an apostrophe.
+- Known People can be searched by name or phone number. Each person has a page with their attendance rate, lateness and history for the last 90 days.
+- Phone numbers come from the person's current profile, so editing a contact updates what is shown in attendance records and future exports.
+- A person can be edited, or removed together with their attendance history.
+- Registration requires explicit consent and a single face in view. The camera captures 3 to 5 face samples from slightly different angles, guided by prompts under the preview, and rejects samples that are too small, dark, bright or blurry. A face that is already registered cannot be registered again.
+- The attendance kiosk confirms a check-in automatically once the same person is recognized in 3 consecutive analyzed frames, then shows "Welcome, Elise M.! You are checked in at 08:15 AM." Faces that are only a near match are asked to hold still instead of being recorded.
+- Before recording a check-in, the kiosk asks the recognized person to blink (and, in `challenge` mode, to turn their head to a randomly chosen side), so a printed photo or a still image on a phone cannot check in. Only one person is checked at a time. Failed attempts are recorded in the audit log.
+- Registration records which version of the consent text the person agreed to and when. Known People shows the consent date and the number of stored face samples.
+- The **Privacy** page shows the encryption, liveness and retention settings, and an audit log of logins, changes to people, exports, failed liveness checks and retention clean-ups.
+- A unique database constraint prevents multiple attendance records for one person on one day.
+- Forms are protected against cross-site request forgery, and admin login is locked for 15 minutes after 5 failed attempts from the same address.
+
+Face encodings are sensitive biometric data. Register people only with their informed consent, restrict access to the machine and database file, and remove a person's profile when they withdraw consent. Face encodings can be encrypted (see above); names, phone numbers and attendance are not, so still restrict access to the database file. This local app does not provide a multi-user camera service. Liveness checks stop photos and replayed videos, not every attack: a determined attacker with a realistic mask or a live video feed responding to the prompts could still pass, so keep the kiosk supervised where attendance matters.

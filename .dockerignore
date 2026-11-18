@@ -1,0 +1,12 @@
+.git
+.venv
+.env
+.pytest_cache
+__pycache__
+*.py[cod]
+attendance.db*
+flask_session
+certs
+tests
+deploy
+docker-compose.yml

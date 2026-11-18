@@ -1,0 +1,102 @@
+{% extends "layout.html" %}
+
+{% block title %}Privacy &amp; audit log{% endblock %}
+
+{% block main %}
+<div class="list-card">
+  <div class="list-header">
+    <h3 class="mb-0">Privacy</h3>
+  </div>
+
+  <dl class="privacy-summary text-start">
+    <div>
+      <dt>Registered people</dt>
+      <dd>{{ summary.people }}{% if summary.without_consent %} <span class="text-muted">({{ summary.without_consent }} registered before consent was recorded)</span>{% endif %}</dd>
+    </div>
+    <div>
+      <dt>Consent text version</dt>
+      <dd>{{ summary.consent_version }}</dd>
+    </div>
+    <div>
+      <dt>Face data encryption</dt>
+      <dd>
+        {{ summary.encrypted }} of {{ summary.encodings }} encodings encrypted.
+        {% if summary.key_set and summary.encrypted < summary.encodings %}
+          Run <code>flask --app app faces encrypt</code> to encrypt the rest.
+        {% elif not summary.key_set %}
+          <span class="text-muted">Off. Set <code>FACE_ENCRYPTION_KEY</code> to enable.</span>
+        {% endif %}
+      </dd>
+    </div>
+    <div>
+      <dt>Liveness check</dt>
+      <dd>{{ {"off": "Off", "blink": "Blink", "challenge": "Blink and random head turn"}[summary.liveness] }}</dd>
+    </div>
+    <div>
+      <dt>Attendance kept for</dt>
+      <dd>{{ summary.retention.attendance ~ " days" if summary.retention.attendance else "Forever" }}</dd>
+    </div>
+    <div>
+      <dt>Audit log kept for</dt>
+      <dd>{{ summary.retention.audit ~ " days" if summary.retention.audit else "Forever" }}</dd>
+    </div>
+  </dl>
+</div>
+
+<div class="list-card mt-4">
+  <div class="list-header">
+    <h3 class="mb-0">Audit log</h3>
+    {% if entries %}<span class="badge rounded-pill count-badge">{{ entries|length }}</span>{% endif %}
+  </div>
+
+  <form class="filter-bar" method="get">
+    <div class="filter-field">
+      <label class="form-label mb-0" for="action">Event</label>
+      <select id="action" name="action" class="form-select">
+        <option value="">All events</option>
+        {% for key, label in actions.items() %}
+          <option value="{{ key }}" {% if key == selected_action %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="filter-buttons">
+      <button class="btn" type="submit">Show</button>
+    </div>
+  </form>
+
+  {% if entries %}
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0 text-start">
+        <thead>
+          <tr>
+            <th scope="col">When</th>
+            <th scope="col">Event</th>
+            <th scope="col">By</th>
+            <th scope="col">Person</th>
+            <th scope="col">Details</th>
+            <th scope="col">Address</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for entry in entries %}
+            <tr>
+              <td class="text-nowrap">{{ entry.at.replace("T", " ") }}</td>
+              <td>{{ entry.label }}</td>
+              <td>{{ entry.actor }}</td>
+              <td>{{ entry.person_id or "—" }}</td>
+              <td>{% for key, value in entry.details.items() %}<span class="audit-detail">{{ key.replace("_", " ") }}: {{ value|join(", ") if value is iterable and value is not string and value is not mapping else value }}</span>{% endfor %}</td>
+              <td>{{ entry.ip or "—" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="form-text mt-2">Showing the 200 most recent events.</p>
+  {% else %}
+    <div class="empty-state">
+      <p class="mb-1"><strong>No events yet</strong></p>
+      <small>Logins, changes to people, exports and failed liveness checks will appear here.</small>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

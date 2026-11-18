@@ -1,0 +1,76 @@
+import os
+import re
+import tempfile
+
+import numpy as np
+import pytest
+
+# Flask-Session picks its storage directory from the working directory when
+# app.py is imported, so move into a throwaway directory before importing it.
+_session_dir = tempfile.mkdtemp(prefix="attendance-test-")
+_original_cwd = os.getcwd()
+os.chdir(_session_dir)
+os.environ["ATTENDANCE_DB"] = os.path.join(_session_dir, "unused.db")
+os.environ["ADMIN_PASSWORD"] = "correct horse battery staple"
+# Tests set these themselves; ignore any values from the developer's shell.
+for _name in ("FACE_ENCRYPTION_KEY", "LIVENESS_MODE", "LIVENESS_CAMERA_MIRRORED",
+              "ATTENDANCE_RETENTION_DAYS", "AUDIT_RETENTION_DAYS"):
+    os.environ.pop(_name, None)
+
+import app as app_module  # noqa: E402
+import database  # noqa: E402
+
+os.chdir(_original_cwd)
+
+PASSWORD = os.environ["ADMIN_PASSWORD"]
+
+
+@pytest.fixture(autouse=True)
+def fresh_state(tmp_path, monkeypatch):
+    """Give every test its own empty database and clean in-memory state."""
+    monkeypatch.setenv("ATTENDANCE_DB", str(tmp_path / "attendance.db"))
+    monkeypatch.setattr(database, "_db", None)
+    app_module.gallery.invalidate()
+    app_module.kiosks.clear()
+    app_module.enrollments.clear()
+    app_module._login_failures.clear()
+    yield
+
+
+@pytest.fixture
+def db():
+    return database.get_db()
+
+
+@pytest.fixture
+def client():
+    app_module.app.config["TESTING"] = True
+    return app_module.app.test_client()
+
+
+def csrf_from(client, path="/login"):
+    html = client.get(path).get_data(as_text=True)
+    match = re.search(r'name="csrf_token" value="([^"]+)"', html)
+    assert match, f"No CSRF token on {path}"
+    return match.group(1)
+
+
+@pytest.fixture
+def admin(client):
+    token = csrf_from(client)
+    response = client.post("/login", data={"password": PASSWORD, "csrf_token": token})
+    assert response.status_code == 302
+    return client
+
+
+def fake_encoding(seed):
+    return np.random.default_rng(seed).normal(0, 0.1, 128)
+
+
+def add_person(db, first, last, contact, *encodings):
+    person_id = db.execute("INSERT INTO people (first_name, last_name, contact) VALUES (?, ?, ?)",
+                           first, last, contact)
+    for encoding in encodings:
+        db.execute("INSERT INTO face_encodings (person_id, encoding, created_at) VALUES (?, ?, ?)",
+                   person_id, database.encode_face(encoding), "2026-11-18T08:00:00")
+    return person_id

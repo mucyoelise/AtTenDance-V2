@@ -1,0 +1,41 @@
+# AtTenDance behind Caddy, which provides HTTPS automatically.
+#   SITE_ADDRESS=attendance.example.org docker compose up -d   # public domain: trusted certificate
+#   SITE_ADDRESS=192.168.1.20 docker compose up -d             # LAN address: Caddy's local CA
+# Not yet tested with Docker; see README "Docker".
+services:
+  app:
+    build: .
+    env_file: .env                 # ADMIN_PASSWORD, FLASK_SECRET_KEY and optional settings
+    environment:
+      DATA_DIR: /data
+      TRUSTED_PROXIES: "1"         # Caddy is the one proxy in front of the app
+      SESSION_COOKIE_SECURE: "1"
+      CAMERA_SOURCE: browser
+    volumes:
+      - attendance-data:/data
+    expose:
+      - "8000"
+    restart: unless-stopped
+    # To use a webcam plugged into the server instead (CAMERA_SOURCE: server):
+    # devices:
+    #   - /dev/video0:/dev/video0
+
+  caddy:
+    image: caddy:2.8.4
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  attendance-data:
+  caddy-data:
+  caddy-config:

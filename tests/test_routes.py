@@ -1,0 +1,268 @@
+import numpy as np
+
+import app as app_module
+import database
+import liveness
+import privacy
+import recognition
+from conftest import PASSWORD, add_person, csrf_from, fake_encoding
+
+
+def add_check_in(db, person_id, day, time):
+    db.execute("INSERT INTO attendance (person_id, date, time) VALUES (?, ?, ?)", person_id, day, time)
+
+
+# ---------------------------------------------------------------- access
+
+def test_public_pages_load(client):
+    assert client.get("/").status_code == 200
+    assert client.get("/attendance").status_code == 200
+
+
+def test_admin_pages_require_login(client):
+    for path in ["/admin", "/known", "/register", "/remove", "/attendance.csv", "/person/1/edit", "/video_feed/register"]:
+        response = client.get(path)
+        assert response.status_code == 302 and "/login" in response.headers["Location"], path
+
+
+def test_unknown_camera_mode(client):
+    assert client.get("/video_feed/selfie").status_code == 404
+
+
+# ---------------------------------------------------------------- login
+
+def test_login_rejects_wrong_password(client):
+    response = client.post("/login", data={"password": "nope", "csrf_token": csrf_from(client)})
+    assert response.status_code == 200
+    assert "not correct" in response.get_data(as_text=True)
+
+
+def test_login_redirects_to_safe_next(client):
+    token = csrf_from(client)
+    response = client.post("/login?next=//evil.example", data={"password": PASSWORD, "csrf_token": token})
+    assert response.headers["Location"].endswith("/admin")
+
+
+def test_login_handles_non_ascii_password(client):
+    response = client.post("/login", data={"password": "mot de passe é", "csrf_token": csrf_from(client)})
+    assert response.status_code == 200
+
+
+def test_login_locks_out_after_repeated_failures(client):
+    for _ in range(app_module.LOGIN_MAX_FAILURES):
+        client.post("/login", data={"password": "nope", "csrf_token": csrf_from(client)})
+    response = client.post("/login", data={"password": PASSWORD, "csrf_token": csrf_from(client)})
+    assert response.status_code == 429
+
+
+def test_post_without_csrf_token_is_rejected(client):
+    assert client.post("/login", data={"password": PASSWORD}).status_code == 400
+    client.get("/login")
+    assert client.post("/login", data={"password": PASSWORD, "csrf_token": "forged"}).status_code == 400
+
+
+def test_admin_post_without_csrf_is_rejected(admin, db):
+    add_person(db, "A", "B", "1", fake_encoding(1))
+    response = admin.post("/remove", data={"person_id": 1})
+    assert response.status_code == 400
+    assert len(db.execute("SELECT id FROM people")) == 1
+
+
+def test_logout(admin):
+    token = csrf_from(admin, "/admin")
+    admin.post("/logout", data={"csrf_token": token})
+    assert admin.get("/admin").status_code == 302
+
+
+# ---------------------------------------------------------------- records
+
+def test_attendance_sorted_chronologically(admin, db):
+    a = add_person(db, "Morning", "Person", "0780000001", fake_encoding(1))
+    b = add_person(db, "Afternoon", "Person", "0780000002", fake_encoding(2))
+    add_check_in(db, b, "2026-11-18", "13:30:00")
+    add_check_in(db, a, "2026-11-18", "09:15:00")
+
+    html = admin.get("/admin?date=2026-11-18").get_data(as_text=True)
+    assert html.index("09:15 AM") < html.index("01:30 PM")
+    assert "0780000001" in html
+
+    csv_text = admin.get("/attendance.csv?date=2026-11-18").get_data(as_text=True)
+    lines = csv_text.strip().splitlines()
+    # Original columns keep their positions; Status and Minutes late are appended.
+    assert lines[0] == "First name,Last name,Phone number,Date,Time,Status,Minutes late"
+    assert lines[1] == "Morning,Person,0780000001,2026-11-18,09:15 AM,Present,"
+    assert lines[2] == "Afternoon,Person,0780000002,2026-11-18,01:30 PM,Present,"
+
+
+def test_edit_preserves_leading_zero(admin, db):
+    pid = add_person(db, "A", "B", "1", fake_encoding(1))
+    token = csrf_from(admin, f"/person/{pid}/edit")
+    response = admin.post(f"/person/{pid}/edit", data={
+        "first_name": "Ana", "last_name": "Uwase", "contact": "0781234567", "csrf_token": token})
+    assert response.status_code == 302
+    assert db.execute("SELECT contact FROM people WHERE id = ?", pid)[0]["contact"] == "0781234567"
+    assert "0781234567" in admin.get("/known").get_data(as_text=True)
+
+
+def test_edit_validates_input(admin, db):
+    pid = add_person(db, "A", "B", "1", fake_encoding(1))
+    token = csrf_from(admin, f"/person/{pid}/edit")
+    html = admin.post(f"/person/{pid}/edit", data={
+        "first_name": "A", "last_name": "B", "contact": "07x", "csrf_token": token}).get_data(as_text=True)
+    assert "digits only" in html
+    assert admin.get("/person/999/edit").status_code == 404
+
+
+def test_remove_deletes_person_and_history(admin, db):
+    pid = add_person(db, "A", "B", "1", fake_encoding(1))
+    add_check_in(db, pid, "2026-11-18", "08:00:00")
+    token = csrf_from(admin, "/remove")
+    response = admin.post("/remove", data={"person_id": pid, "csrf_token": token})
+    assert response.status_code == 302
+    assert db.execute("SELECT COUNT(*) AS n FROM people")[0]["n"] == 0
+    assert db.execute("SELECT COUNT(*) AS n FROM attendance")[0]["n"] == 0
+
+
+# ---------------------------------------------------------------- registration
+
+def register_form(admin, **overrides):
+    data = {"f_name": "Elise", "l_name": "Mucyo", "contact": "0781234567", "consent": "yes",
+            "consent_version": privacy.CONSENT_VERSION}
+    data.update(overrides)
+    data["csrf_token"] = csrf_from(admin, "/known")
+    return admin.post("/register", data=data)
+
+
+def start_enrollment(admin, *encodings):
+    """Open the register page and feed samples into this browser's enrollment."""
+    admin.get("/register")
+    with admin.session_transaction() as sess:
+        token = sess["enroll_token"]
+    enrollment = app_module.enrollments.get(token)
+    for i, enc in enumerate(encodings):
+        enrollment.offer(1, encoding=enc, existing=None, now=1000 + i)
+    return enrollment
+
+
+def distinct(n, seed=7):
+    base = fake_encoding(seed)
+    return [base + np.eye(128)[i] * 0.1 for i in range(n)]
+
+
+def test_register_requires_consent_and_samples(admin):
+    start_enrollment(admin)
+    assert "Consent is required" in register_form(admin, consent="").get_data(as_text=True)
+    html = register_form(admin).get_data(as_text=True)
+    assert "Not enough face samples" in html
+    assert 'value="0781234567"' in html, "form values are kept after an error"
+
+
+def test_register_stores_every_sample(admin, db):
+    samples = distinct(4)
+    start_enrollment(admin, *samples)
+    assert register_form(admin).status_code == 302
+    person = db.execute("SELECT id, contact FROM people")[0]
+    assert person["contact"] == "0781234567"
+    stored = db.execute("SELECT encoding FROM face_encodings WHERE person_id = ? ORDER BY id", person["id"])
+    assert [list(database.decode_face(r["encoding"])) for r in stored] == [list(s) for s in samples]
+    # The new person is recognised straight away (cache invalidated).
+    assert app_module.gallery.match(samples[0]).person_id == person["id"]
+
+
+def test_register_rejects_known_face(admin, db):
+    enrollment = start_enrollment(admin)
+    for i, enc in enumerate(distinct(3)):
+        enrollment.offer(1, encoding=enc, existing=recognition.Match("known", 9, "Ana U.", 0.1), now=i)
+    assert "already registered as Ana U." in register_form(admin).get_data(as_text=True)
+    assert not db.execute("SELECT id FROM people")
+
+
+def test_new_register_visit_starts_a_fresh_capture(admin):
+    enrollment = start_enrollment(admin, *distinct(3))
+    admin.get("/register")
+    assert enrollment.status()["samples"] == 0
+
+
+def test_register_status_json(admin):
+    start_enrollment(admin, *distinct(2))
+    status = admin.get("/register/status").get_json()
+    assert status["samples"] == 2 and status["ready"] is False and status["minimum"] == 3
+
+
+def test_register_status_requires_admin(client):
+    assert client.get("/register/status").status_code == 302
+
+
+# ---------------------------------------------------------------- kiosk
+
+OPEN_EYES = liveness.FaceSignals(ear=0.30, yaw=0.0)
+CLOSED_EYES = liveness.FaceSignals(ear=0.10, yaw=0.0)
+
+
+def kiosk_for(client):
+    client.get("/attendance")
+    with client.session_transaction() as sess:
+        return app_module.kiosks.get(sess["attendance_token"])
+
+
+def test_kiosk_check_in_flow(client, db):
+    pid = add_person(db, "Elise", "Mucyo", "0781234567", fake_encoding(1))
+    kiosk = kiosk_for(client)
+    assert client.get("/attendance/status").get_json() == {"state": "idle"}
+    match = app_module.gallery.match(fake_encoding(1))
+    assert match.status == "known" and match.name == "Elise M."
+    for _ in range(recognition.CONFIRM_FRAMES):
+        kiosk.observe([recognition.FaceObservation(None, match, OPEN_EYES)])
+    assert client.get("/attendance/status").get_json()["prompt"] == liveness.PROMPTS[liveness.BLINK]
+    assert not db.execute("SELECT id FROM attendance"), "nothing is recorded before the blink"
+    for signals in (OPEN_EYES, CLOSED_EYES, OPEN_EYES):
+        kiosk.observe([recognition.FaceObservation(None, match, signals)])
+    status = client.get("/attendance/status").get_json()
+    assert status["state"] == "confirmed" and status["name"] == "Elise M." and status["already"] is False
+    assert status["time"].endswith(("AM", "PM"))
+    assert len(db.execute("SELECT id FROM attendance WHERE person_id = ?", pid)) == 1
+
+    response = client.get("/attendance/done", follow_redirects=True)
+    assert "received, Elise M." in response.get_data(as_text=True)
+
+
+def test_kiosk_without_liveness(client, db, monkeypatch):
+    monkeypatch.setattr(app_module, "LIVENESS_CHALLENGES", None)
+    add_person(db, "Elise", "Mucyo", None, fake_encoding(1))
+    kiosk = kiosk_for(client)
+    match = app_module.gallery.match(fake_encoding(1))
+    for _ in range(recognition.CONFIRM_FRAMES):
+        kiosk.observe([recognition.FaceObservation(None, match)])
+    assert client.get("/attendance/status").get_json()["state"] == "confirmed"
+
+
+def test_done_without_check_in_is_not_confirmed(client):
+    kiosk_for(client)
+    html = client.get("/attendance/done", follow_redirects=True).get_data(as_text=True)
+    assert "couldn&#39;t confirm" in html or "couldn't confirm" in html
+
+
+def test_record_attendance_is_once_per_day(db):
+    pid = add_person(db, "A", "B", None, fake_encoding(1))
+    first_time, already = app_module.record_attendance(pid)
+    assert already is False
+    assert app_module.record_attendance(pid) == (first_time, True)
+    assert len(db.execute("SELECT id FROM attendance")) == 1
+
+
+def test_edit_and_remove_refresh_the_gallery(admin, db):
+    pid = add_person(db, "Old", "Name", "1", fake_encoding(3))
+    assert app_module.gallery.match(fake_encoding(3)).name == "Old N."
+    token = csrf_from(admin, f"/person/{pid}/edit")
+    admin.post(f"/person/{pid}/edit", data={"first_name": "New", "last_name": "Name", "contact": "1", "csrf_token": token})
+    assert app_module.gallery.match(fake_encoding(3)).name == "New N."
+    token = csrf_from(admin, "/remove")
+    admin.post("/remove", data={"person_id": pid, "csrf_token": token})
+    assert app_module.gallery.match(fake_encoding(3)).status == "unknown"
+
+
+# ---------------------------------------------------------------- template filter
+
+def test_clock_time_filter():
+    assert app_module.clock_time("16:13:00") == "04:13 PM"
+    assert app_module.clock_time("odd") == "odd"

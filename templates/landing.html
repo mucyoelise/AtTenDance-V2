@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+
+{% block title %}Welcome{% endblock %}
+
+{% block main %}
+<div class="landing-card">
+  <h1 class="landing-title">
+    Welcome to <span class="brand-at">At</span><span class="brand-ten">Ten</span><span class="brand-dance">Dance</span>
+  </h1>
+  <p class="landing-lead">Mark your attendance with the camera if you are already registered.</p>
+
+  <a class="btn btn-lg-cta" href="{{ url_for('attendance') }}">Mark attendance</a>
+
+  <hr class="landing-divider">
+
+  <p class="landing-note">Not registered yet? Please reach out to the administrator to be added.</p>
+
+  {% if session.get('admin') %}
+    <a class="btn btn-outline" href="{{ url_for('admin_home') }}">Attendance records</a>
+  {% else %}
+    <a class="btn btn-outline" href="{{ url_for('login') }}">Administrator login</a>
+  {% endif %}
+</div>
+{% endblock %}

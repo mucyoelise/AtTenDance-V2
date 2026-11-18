@@ -1,0 +1,13 @@
+# HTTPS reverse proxy for AtTenDance.
+# A domain name gets a trusted certificate from Let's Encrypt (ports 80 and 443
+# must be reachable from the internet). localhost or a LAN IP address gets a
+# certificate from Caddy's own local CA: install its root certificate
+# (/data/caddy/pki/authorities/local/root.crt in the caddy-data volume) on each
+# kiosk device, or accept the browser warning once per device.
+{$SITE_ADDRESS} {
+	encode gzip
+	request_body {
+		max_size 4MB
+	}
+	reverse_proxy app:8000
+}

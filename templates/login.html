@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block title %}Admin login{% endblock %}
+{% block main %}
+<div class="form-card">
+  <h2>Admin login</h2>
+  {% if setup_required %}
+  <p>Set the <code>ADMIN_PASSWORD</code> and <code>FLASK_SECRET_KEY</code> environment variables before starting the app.</p>
+  {% else %}
+  <form method="post" class="mt-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label class="form-label" for="password">Password</label>
+    <input class="form-control mx-auto" style="max-width: 24rem" id="password" name="password" type="password" required autocomplete="current-password" autofocus>
+    <button class="btn btn-primary" type="submit">Log in</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}

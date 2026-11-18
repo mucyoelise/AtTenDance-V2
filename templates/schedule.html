@@ -1,0 +1,105 @@
+{% extends "layout.html" %}
+
+{% block title %}Schedule{% endblock %}
+
+{% block main %}
+<form class="list-card" method="post" action="{{ url_for('schedule') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="list-header">
+    <h3 class="mb-0">Weekly schedule</h3>
+  </div>
+  <p class="form-text mt-0">Tick the days with a session. A check-in later than the start time plus the grace period counts as late; registered people without a check-in on a session day count as absent.</p>
+
+  <div class="table-responsive">
+    <table class="table align-middle mb-0 schedule-table">
+      <thead>
+        <tr>
+          <th scope="col">Day</th>
+          <th scope="col">Start time</th>
+          <th scope="col">Grace (minutes)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for name in weekdays %}
+          {% set row = weekly.get(loop.index0) %}
+          <tr>
+            <td>
+              <label class="schedule-day">
+                <input type="checkbox" name="day{{ loop.index0 }}" {% if row %}checked{% endif %}>
+                {{ name }}
+              </label>
+            </td>
+            <td><input class="form-control" type="time" name="start{{ loop.index0 }}" aria-label="{{ name }} start time"
+                       value="{{ row.start_time if row else '08:00' }}"></td>
+            <td><input class="form-control" type="number" min="0" max="240" name="grace{{ loop.index0 }}" aria-label="{{ name }} grace minutes"
+                       value="{{ row.grace_minutes if row else default_grace }}"></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="form-actions">
+    <button class="btn" type="submit">Save schedule</button>
+  </div>
+</form>
+
+<div class="list-card mt-4">
+  <div class="list-header">
+    <h3 class="mb-0">Exceptions</h3>
+  </div>
+  <p class="form-text mt-0">Holidays and one-off changes. An exception replaces the weekly schedule for that date only.</p>
+
+  <form class="exception-form" method="post" action="{{ url_for('add_schedule_exception') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div>
+      <label class="form-label" for="exc-date">Date</label>
+      <input class="form-control" type="date" id="exc-date" name="date" value="{{ today }}" required>
+    </div>
+    <fieldset>
+      <legend class="form-label">That day</legend>
+      <label class="exception-kind"><input type="radio" name="kind" value="closed" checked> No session</label>
+      <label class="exception-kind"><input type="radio" name="kind" value="session"> Session at</label>
+    </fieldset>
+    <div>
+      <label class="form-label" for="exc-start">Start time</label>
+      <input class="form-control" type="time" id="exc-start" name="start">
+    </div>
+    <div>
+      <label class="form-label" for="exc-grace">Grace (min)</label>
+      <input class="form-control" type="number" id="exc-grace" name="grace" min="0" max="240" placeholder="{{ default_grace }}">
+    </div>
+    <div class="exception-form__note">
+      <label class="form-label" for="exc-note">Note</label>
+      <input class="form-control" type="text" id="exc-note" name="note" maxlength="120" placeholder="e.g. Public holiday">
+    </div>
+    <div class="exception-form__submit">
+      <button class="btn" type="submit">Add exception</button>
+    </div>
+  </form>
+
+  {% if exceptions %}
+    <div class="table-responsive mt-3">
+      <table class="table align-middle mb-0">
+        <thead><tr><th scope="col">Date</th><th scope="col">Session</th><th scope="col">Note</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody>
+          {% for exc in exceptions %}
+            <tr>
+              <td class="text-nowrap">{{ exc.date }}</td>
+              <td>{% if exc.start_time %}Starts {{ exc.start_time }}{% if exc.grace_minutes is not none %} (+{{ exc.grace_minutes }} min){% endif %}{% else %}No session{% endif %}</td>
+              <td>{{ exc.note or "—" }}</td>
+              <td class="text-end">
+                <form method="post" action="{{ url_for('delete_schedule_exception', day=exc.date) }}" class="m-0">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button class="table-action table-action--danger btn-link-plain" type="submit">Remove</button>
+                </form>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty-state mb-0 mt-3">No exceptions in the last 90 days or ahead.</p>
+  {% endif %}
+</div>
+{% endblock %}

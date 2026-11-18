@@ -1,0 +1,150 @@
+{% extends "layout.html" %}
+{% from "_macros.html" import status_badge, stat_tile, meter, column_chart %}
+
+{% block title %}Dashboard{% endblock %}
+
+{% block main %}
+<div class="dashboard">
+  <div class="dashboard__header">
+    <h2 class="mb-0">Attendance dashboard</h2>
+    <p class="dashboard__period">{{ start.strftime("%d %b %Y") }} – {{ end.strftime("%d %b %Y") }}</p>
+  </div>
+
+  <form class="dashboard__filters" method="get" aria-label="Period">
+    <div class="segmented" role="group" aria-label="Preset periods">
+      {% for days, label in presets.items() %}
+        <a class="segmented__item{% if preset == days %} is-selected{% endif %}" href="{{ url_for('dashboard', days=days) }}"
+           {% if preset == days %}aria-current="true"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </div>
+    <div class="dashboard__custom">
+      <label class="visually-hidden" for="start">From</label>
+      <input class="form-control" type="date" id="start" name="start" value="{{ start.isoformat() }}">
+      <span aria-hidden="true">–</span>
+      <label class="visually-hidden" for="end">To</label>
+      <input class="form-control" type="date" id="end" name="end" value="{{ end.isoformat() }}">
+      <button class="btn btn-outline" type="submit">Apply</button>
+    </div>
+    <a class="btn btn-outline dashboard__export"
+       href="{{ url_for('export_dashboard', start=start.isoformat(), end=end.isoformat()) }}">Export summary CSV</a>
+  </form>
+
+  {% if not report.schedule_configured %}
+    <div class="notice" role="note">
+      <strong>No schedule yet.</strong> Rates below count only days on which someone checked in, and nobody is marked late.
+      <a href="{{ url_for('schedule') }}">Set the weekly schedule</a> to track lateness and absences properly.
+    </div>
+  {% endif %}
+
+  <div class="kpi-row">
+    {{ stat_tile("Attendance rate", report.rate|percent, report.present ~ " of " ~ report.expected ~ " expected check-ins", hero=True) }}
+    {{ stat_tile("Session days", report.sessions|length) }}
+    {{ stat_tile("Late arrivals", report.late, ((report.late / report.present)|percent ~ " of check-ins") if report.present else None) }}
+    {{ stat_tile("Average lateness", ("%.0f min"|format(report.average_minutes_late)) if report.late else "—", "when late" if report.late else None) }}
+    {{ stat_tile("People at risk", report.at_risk|length, "below " ~ at_risk_rate|percent ~ " or " ~ at_risk_consecutive ~ "+ absences in a row") }}
+  </div>
+
+  <div class="chart-grid">
+    <section class="chart-card" aria-labelledby="rate-title">
+      <h3 id="rate-title" class="chart-card__title">Daily attendance rate</h3>
+      <p class="chart-card__subtitle">Share of expected people who checked in, per session day</p>
+      {% if report.daily %}
+        {% set tips = [] %}{% set faded = [] %}
+        {% for d in report.daily %}
+          {% set _ = tips.append(d.day.strftime("%a %d %b") ~ ": " ~ (d.rate|percent) ~ " (" ~ d.present ~ " of " ~ d.expected ~ ")" ~ (", day in progress" if d.pending else "")) %}
+          {% if d.pending %}{% set _ = faded.append(loop.index0) %}{% endif %}
+        {% endfor %}
+        {% set count = report.daily|length %}
+        {% set x_labels = [(0, report.daily[0].day.strftime("%d %b"))] %}
+        {% if count > 2 %}{% set _ = x_labels.append((count // 2, report.daily[count // 2].day.strftime("%d %b"))) %}{% endif %}
+        {% if count > 1 %}{% set _ = x_labels.append((count - 1, report.daily[-1].day.strftime("%d %b"))) %}{% endif %}
+        {{ column_chart(rate_chart, tips, [(0, "0%"), (0.5, "50%"), (1, "100%")], x_labels, "Daily attendance rate", faded) }}
+        <details class="chart-table">
+          <summary>Show as table</summary>
+          <table class="table table-sm mb-0">
+            <thead><tr><th scope="col">Day</th><th scope="col" class="num">Present</th><th scope="col" class="num">Expected</th><th scope="col" class="num">Late</th><th scope="col" class="num">Rate</th></tr></thead>
+            <tbody>
+              {% for d in report.daily|reverse %}
+                <tr><td>{{ d.day.strftime("%a %d %b %Y") }}{% if d.pending %} <span class="text-muted">(in progress)</span>{% endif %}</td>
+                  <td class="num">{{ d.present }}</td><td class="num">{{ d.expected }}</td><td class="num">{{ d.late }}</td><td class="num">{{ d.rate|percent }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </details>
+      {% else %}
+        <p class="empty-state mb-0">No session days in this period.</p>
+      {% endif %}
+    </section>
+
+    <section class="chart-card" aria-labelledby="arrival-title">
+      <h3 id="arrival-title" class="chart-card__title">Arrival times</h3>
+      <p class="chart-card__subtitle">Check-ins by minutes before or after the start time</p>
+      {% set arrivals_total = report.arrivals|sum(attribute="count") %}
+      {% if arrivals_total %}
+        {% set tips = [] %}
+        {% for b in report.arrivals %}{% set _ = tips.append(b.label ~ ": " ~ b.count ~ " check-in" ~ ("" if b.count == 1 else "s")) %}{% endfor %}
+        {% set top = arrival_chart.top %}
+        {% set ticks = [(0, "0"), (top, top)] if top > 1 else [(0, "0"), (1, "1")] %}
+        {{ column_chart(arrival_chart, tips, ticks, [], "Arrival times") }}
+        <ol class="bin-labels" style="max-width: {{ arrival_chart.width + 44 }}px">
+          {% for b in report.arrivals %}<li>{{ b.label }}</li>{% endfor %}
+        </ol>
+        <details class="chart-table">
+          <summary>Show as table</summary>
+          <table class="table table-sm mb-0">
+            <thead><tr><th scope="col">Arrival</th><th scope="col" class="num">Check-ins</th></tr></thead>
+            <tbody>{% for b in report.arrivals %}<tr><td>{{ b.label }}</td><td class="num">{{ b.count }}</td></tr>{% endfor %}</tbody>
+          </table>
+        </details>
+      {% elif report.schedule_configured %}
+        <p class="empty-state mb-0">No check-ins on session days in this period.</p>
+      {% else %}
+        <p class="empty-state mb-0">Arrival times need a schedule with start times.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="list-card dashboard__people" aria-labelledby="people-title">
+    <div class="list-header">
+      <h3 id="people-title" class="mb-0">People</h3>
+      {% if report.at_risk %}<span class="text-muted">{{ report.at_risk|length }} at risk, listed first</span>{% endif %}
+    </div>
+    {% if report.people %}
+      <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+          <thead>
+            <tr>
+              <th scope="col">Name</th>
+              <th scope="col">Attendance</th>
+              <th scope="col" class="num">Present</th>
+              <th scope="col" class="num">Late</th>
+              <th scope="col" class="num">Avg. late</th>
+              <th scope="col" class="num">Absent in a row</th>
+              <th scope="col">Last seen</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in report.people %}
+              <tr>
+                <td><a class="person-link" href="{{ url_for('person_detail', person_id=p.person_id) }}">{{ p.last_name }} {{ p.first_name }}</a></td>
+                <td>{{ meter(p.rate) }}</td>
+                <td class="num">{{ p.present }}/{{ p.expected }}</td>
+                <td class="num">{{ p.late }}</td>
+                <td class="num">{{ ("%.0f min"|format(p.average_minutes_late)) if p.late else "—" }}</td>
+                <td class="num">{{ p.consecutive_absences }}</td>
+                <td class="text-nowrap">{{ p.last_seen.isoformat() if p.last_seen else "—" }}</td>
+                <td>{{ status_badge("at_risk" if p.at_risk else "ok") }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty-state"><p class="mb-1"><strong>No one registered yet</strong></p></div>
+    {% endif %}
+  </section>
+</div>
+<div class="chart-tooltip" id="chart-tooltip" role="tooltip" hidden></div>
+<script src="{{ url_for('static', filename='charts.js') }}"></script>
+{% endblock %}
