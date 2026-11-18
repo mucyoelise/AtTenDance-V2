@@ -39,6 +39,41 @@ LIVENESS_CAMERA_MIRRORED = env_flag("LIVENESS_CAMERA_MIRRORED")
 privacy.retention_policy()  # fail at startup on an invalid retention setting
 
 
+# ---------------------------------------------------------------- email
+
+# "file" writes each email as a .eml file to DATA_DIR/outbox (local development),
+# "console" writes it to the log, "smtp" sends it (production).
+MAIL_BACKEND = os.environ.get("MAIL_BACKEND", "file").strip().lower() or "file"
+if MAIL_BACKEND not in {"file", "console", "smtp"}:
+    raise RuntimeError("MAIL_BACKEND must be 'file', 'console' or 'smtp'")
+MAIL_FROM = os.environ.get("MAIL_FROM", "").strip() or "AtTenDance <no-reply@localhost>"
+MAIL_SERVER = os.environ.get("MAIL_SERVER", "").strip()
+MAIL_PORT = int(os.environ.get("MAIL_PORT", "") or 587)
+MAIL_USERNAME = os.environ.get("MAIL_USERNAME", "").strip()
+MAIL_PASSWORD = os.environ.get("MAIL_PASSWORD", "")
+# "starttls" (port 587), "ssl" (port 465) or "none" (only for a local relay).
+MAIL_SECURITY = os.environ.get("MAIL_SECURITY", "starttls").strip().lower() or "starttls"
+if MAIL_SECURITY not in {"starttls", "ssl", "none"}:
+    raise RuntimeError("MAIL_SECURITY must be 'starttls', 'ssl' or 'none'")
+MAIL_TIMEOUT = int(os.environ.get("MAIL_TIMEOUT", "") or 10)
+
+# The address people use to reach the site. Links in emails are built from it,
+# never from the request's Host header (which a client controls).
+PUBLIC_BASE_URL = (os.environ.get("PUBLIC_BASE_URL", "").strip() or "").rstrip("/")
+if PUBLIC_BASE_URL and not PUBLIC_BASE_URL.startswith(("https://", "http://")):
+    raise RuntimeError("PUBLIC_BASE_URL must start with https:// (or http:// for local use)")
+if MAIL_BACKEND == "smtp":
+    if not MAIL_SERVER:
+        raise RuntimeError("MAIL_BACKEND=smtp needs MAIL_SERVER")
+    if not PUBLIC_BASE_URL:
+        raise RuntimeError("MAIL_BACKEND=smtp needs PUBLIC_BASE_URL, e.g. https://attendance.example.org")
+PUBLIC_BASE_URL = PUBLIC_BASE_URL or "http://127.0.0.1:5001"
+
+# Sensitive actions (owner decisions, member changes, organization settings,
+# signing other devices out) need a password check within this many minutes.
+RECENT_AUTH_MINUTES = max(1, int(os.environ.get("RECENT_AUTH_MINUTES", "") or 10))
+
+
 # Signed-in sessions end after this many hours without a request.
 SESSION_LIFETIME_HOURS = max(1, int(os.environ.get("SESSION_LIFETIME_HOURS", "") or 12))
 # Most server-side sessions kept at once. Only signed-in users have one.

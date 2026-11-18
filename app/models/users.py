@@ -80,3 +80,12 @@ def remove_member(org_id, user_id):
     """Take a member (never an admin) out of this organization. Returns True if one was removed."""
     return get_db().execute("DELETE FROM memberships WHERE org_id = ? AND user_id = ? AND role = 'member'",
                             org_id, user_id) == 1
+
+
+def set_disabled(user_id, at):
+    """Disable (at = time) or re-enable (at = None) an account."""
+    return get_db().execute("UPDATE users SET disabled_at = ? WHERE id = ?", at, user_id) == 1
+
+
+def bump_session_epoch(user_id):
+    get_db().execute("UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?", user_id)

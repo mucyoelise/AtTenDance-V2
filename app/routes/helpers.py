@@ -4,7 +4,7 @@ import io
 import secrets
 from datetime import date, datetime
 
-from flask import Response, flash, g, session
+from flask import Response, session
 
 
 def valid_date(value):
@@ -21,20 +21,6 @@ def session_token(key):
         token = secrets.token_urlsafe(24)
         session[key] = token
     return token
-
-
-def notify(message, category="info"):
-    """Show a message on the next page: flashed for signed-in users; for visitors,
-    on the page being rendered now, so a visitor never gets a server-side session."""
-    if "user_id" in session:
-        flash(message, category)
-    else:
-        g.setdefault("page_messages", []).append((category, message))
-
-
-def page_messages():
-    """Messages for visitors set by notify() during this request."""
-    return g.get("page_messages", [])
 
 
 def csv_cell(value):

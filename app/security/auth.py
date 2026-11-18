@@ -7,11 +7,16 @@ or changed password takes effect on the next request.
 current_org_id() is the only source of the organization a request acts for.
 Routes read it and pass it to services; it never comes from request data.
 """
+import time
 from functools import wraps
+from urllib.parse import urlsplit
 
 from flask import current_app, g, redirect, request, session, url_for
 
+from app import config
 from app.errors import apology
+from app.messages import notify
+from app.security import sessions
 from app.services import accounts
 from app.services.privacy import audit
 
@@ -24,7 +29,11 @@ def load_identity():
     user_id = session.get("user_id")
     if user_id:
         user = accounts.get_user(user_id)
-        if not user or user["session_epoch"] != session.get("epoch"):
+        if not user or user["session_epoch"] != session.get("epoch") or not sessions.is_valid(user_id):
+            session.clear()
+            return
+        if user["disabled_at"]:
+            sessions.revoke_all(user_id)
             session.clear()
             return
         g.user = user
@@ -100,9 +109,44 @@ def sign_in(user):
     session.clear()
     session["user_id"] = user["id"]
     session["epoch"] = user["session_epoch"]
+    session["sid"] = sessions.start(user["id"])
+    session["auth_at"] = time.time()
     current_app.session_interface.regenerate(session)
     accounts.record_login(user["id"])
     g.user, g.membership = user, accounts.membership_of(user["id"])
+
+
+def sign_out():
+    """End this browser's session (its row is revoked, so it cannot come back)."""
+    sessions.revoke_current()
+    session.clear()
+
+
+def recently_authenticated():
+    """True if the password was checked within RECENT_AUTH_MINUTES in this session."""
+    auth_at = session.get("auth_at")
+    return bool(auth_at) and time.time() - auth_at <= config.RECENT_AUTH_MINUTES * 60
+
+
+def mark_recently_authenticated():
+    session["auth_at"] = time.time()
+
+
+def recent_auth_required(fn):
+    """Decorator for sensitive actions: a state-changing request (POST) needs a password
+    check within the last few minutes; otherwise the user confirms it first."""
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if request.method == "POST" and not recently_authenticated():
+            # Come back to the page the form was on (a POST cannot be repeated).
+            referrer = urlsplit(request.referrer or "")
+            back = referrer.path + (f"?{referrer.query}" if referrer.query else "")
+            if referrer.netloc and referrer.netloc != request.host:
+                back = ""
+            notify("For your security, confirm your password, then try again.", "info")
+            return redirect(url_for("auth.confirm", next=back or request.path))
+        return fn(*args, **kwargs)
+    return wrapped
 
 
 def actor_role():
