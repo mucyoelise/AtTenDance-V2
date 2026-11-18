@@ -5,8 +5,20 @@
   <h3 class="form-title">{{ org.name }}</h3>
   <dl class="account-details">
     <dt>Organization ID</dt><dd><code>{{ org.slug }}</code></dd>
-    <dt>Time zone</dt><dd>{{ org.timezone }}</dd>
   </dl>
+
+  <h4 class="h5 mt-4">Time zone</h4>
+  <form method="post" class="d-flex flex-wrap gap-2 align-items-end">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="timezone">
+    <div class="flex-grow-1">
+      <label class="form-label" for="timezone">Check-in dates and times use</label>
+      <select class="form-select" id="timezone" name="timezone">
+        {% for zone in zones %}<option value="{{ zone }}"{% if zone == org.timezone %} selected{% endif %}>{{ zone }}</option>{% endfor %}
+      </select>
+    </div>
+    <button class="btn" type="submit">Save time zone</button>
+  </form>
 
   <h4 class="h5 mt-4">Invite code for members</h4>
   {% if invite_code %}

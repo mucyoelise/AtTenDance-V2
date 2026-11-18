@@ -139,7 +139,7 @@ def test_guessing_codes_is_throttled(client, db, code):
         join(client, f"AAAA-BBBB-CCC{n}", email=f"g{n}@example.org")
     blocked = join(client, code)
     assert blocked.status_code == 429 and accounts.find_user("mo@example.org") is None
-    assert privacy.audit_entries(DEFAULT_ORG_ID, "join_locked")
+    assert privacy.platform_audit_entries("join_locked"), "the address matched no organization"
 
 
 def test_signed_in_account_without_organization_joins_with_the_code(client, db, code):

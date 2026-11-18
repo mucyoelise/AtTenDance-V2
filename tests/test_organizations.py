@@ -264,8 +264,9 @@ def test_privacy_page_and_audit_log_are_per_organization(admin, db, other_org):
     add_person(db, "Ana", "Uwase", None, fake_encoding(1))
     privacy.audit("faces_encrypted", "cli", details={"rows": 0})  # platform-wide
     actions = [(e["action"], e["org_id"]) for e in privacy.audit_entries(DEFAULT)]
-    assert ("faces_encrypted", None) in actions
-    assert all(org in (DEFAULT, None) for _, org in actions)
+    assert all(org == DEFAULT for _, org in actions), "only this organization's events"
+    assert "faces_encrypted" not in [a for a, _ in actions]
+    assert privacy.platform_audit_entries("faces_encrypted"), "platform-wide events are the owner's"
     assert [e["person_id"] for e in privacy.audit_entries(other_org["org"], "person_registered")] == [other_org["pid"]]
     html = admin.get("/privacy").get_data(as_text=True)
     assert "Zed O." not in html

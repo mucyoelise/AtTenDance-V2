@@ -15,7 +15,7 @@ from app.models.db import DEFAULT_ORG_ID, DEFAULT_ORG_NAME, DEFAULT_ORG_SLUG, da
 from app.security.face_encryption import encode_face
 from app.timezones import default_timezone
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema.sql")
 
 def _insert_default_org(conn):
@@ -662,6 +662,194 @@ CREATE TABLE IF NOT EXISTS schedule_exceptions (
 """
 
 
+# Schema version 8, frozen so the v7 -> v8 step always produces the same
+# tables before the v8 -> v9 step runs.
+_V8_SCHEMA = """
+-- AtTenDance schema, version 8 (tracked in PRAGMA user_version).
+
+-- Each organization keeps its own people, schedule and attendance. Anyone
+-- can request an organization (status 'pending'); only the platform owner
+-- approves it. Records from before organizations existed belong to
+-- organization 1, the "Default organization".
+CREATE TABLE IF NOT EXISTS organizations (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    -- Short public identifier (the "Organization ID"): lowercase letters,
+    -- digits and hyphens.
+    slug TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'active', 'rejected', 'suspended')),
+    -- IANA time zone (e.g. Africa/Kigali). Check-in dates and times, and
+    -- "today" on admin pages, use the organization's local time.
+    timezone TEXT NOT NULL DEFAULT 'UTC',
+    created_at TEXT NOT NULL,
+    approved_at TEXT,
+    -- The account that asked for the organization; it becomes the first
+    -- admin when the platform owner approves the request.
+    requested_by INTEGER REFERENCES users(id),
+    -- The platform owner's last decision (approve, reject, suspend,
+    -- reactivate), and an optional note shown to the requester.
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT,
+    review_note TEXT,
+    -- Lets people join as members (never as admins). 12 characters from an
+    -- alphabet without look-alike letters; NULL when joining is disabled.
+    invite_code TEXT,
+    invite_code_created_at TEXT,
+    -- 1: people who join with the invite code wait for an admin's approval.
+    join_requires_approval INTEGER NOT NULL DEFAULT 1 CHECK (join_requires_approval IN (0, 1))
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS organizations_invite_code ON organizations(invite_code);
+-- At most one open request per account.
+CREATE UNIQUE INDEX IF NOT EXISTS organizations_one_pending_request
+    ON organizations(requested_by) WHERE status = 'pending';
+
+-- Sign-in accounts. A platform owner approves organizations; everyone else
+-- reaches an organization through exactly one membership.
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    -- Stored lowercased; compared without regard to case.
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL,
+    -- Werkzeug scrypt hash; never the password itself.
+    password_hash TEXT NOT NULL,
+    is_platform_owner INTEGER NOT NULL DEFAULT 0 CHECK (is_platform_owner IN (0, 1)),
+    -- Incremented when the password changes, which signs out every other
+    -- session of this user.
+    session_epoch INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    last_login_at TEXT
+);
+
+-- A user's role in their organization. user_id is the key: one organization
+-- per user. The role is only ever set by the server (the platform owner
+-- assigns admins; invite codes only create members).
+CREATE TABLE IF NOT EXISTS memberships (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    org_id INTEGER NOT NULL REFERENCES organizations(id),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+    created_at TEXT NOT NULL,
+    -- 'pending': joined with the invite code, waiting for an admin's
+    -- approval; gives no access to the organization yet.
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'pending'))
+);
+
+CREATE INDEX IF NOT EXISTS memberships_org ON memberships(org_id, role);
+
+CREATE TABLE IF NOT EXISTS people (
+    id INTEGER PRIMARY KEY,
+    org_id INTEGER NOT NULL REFERENCES organizations(id),
+    first_name TEXT NOT NULL,
+    last_name TEXT NOT NULL,
+    -- Stored as text so leading zeros (e.g. 078...) are preserved.
+    contact TEXT,
+    -- When the person was registered (ISO date or date-time); absences are
+    -- only counted from this day on.
+    created_at TEXT,
+    -- The member account that registered this face itself; NULL for people
+    -- an admin registered. Unlinked (not deleted) when the account goes.
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    -- Lets attendance refer to (person, organization) together, so a
+    -- check-in can never be filed under another organization.
+    UNIQUE (id, org_id)
+);
+
+CREATE INDEX IF NOT EXISTS people_org ON people(org_id);
+-- At most one person per account.
+CREATE UNIQUE INDEX IF NOT EXISTS people_user ON people(user_id);
+
+-- Several encodings per person (captured from slightly different angles)
+-- make recognition more reliable than a single sample.
+CREATE TABLE IF NOT EXISTS face_encodings (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    -- 128 little-endian float64 values (1024 bytes), never pickle.
+    encoding BLOB NOT NULL,
+    -- ISO timestamp of capture.
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS face_encodings_person ON face_encodings(person_id);
+
+CREATE TABLE IF NOT EXISTS attendance (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_id INTEGER NOT NULL,
+    person_id INTEGER NOT NULL,
+    -- ISO date, YYYY-MM-DD, in the organization's time zone.
+    date TEXT NOT NULL,
+    -- 24-hour ISO time, HH:MM:SS, so ORDER BY sorts chronologically.
+    time TEXT NOT NULL,
+    UNIQUE (person_id, date),
+    -- The database itself refuses a check-in whose organization differs
+    -- from the person's.
+    FOREIGN KEY (person_id, org_id) REFERENCES people(id, org_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS attendance_org_date ON attendance(org_id, date);
+
+-- What each person agreed to, and when. Removed with the person.
+CREATE TABLE IF NOT EXISTS consents (
+    id INTEGER PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    -- Version label and SHA-256 of the exact consent text shown at registration.
+    version TEXT NOT NULL,
+    text_sha256 TEXT NOT NULL,
+    given_at TEXT NOT NULL,
+    recorded_by TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS consents_person ON consents(person_id);
+
+-- Administrative and security events. person_id, org_id and user_id are
+-- deliberately not foreign keys so the record of a removal outlives what was
+-- removed.
+-- org_id is NULL for platform-wide events (e.g. encrypting all face data).
+CREATE TABLE IF NOT EXISTS audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    person_id INTEGER,
+    -- JSON object, never biometric data.
+    details TEXT,
+    ip TEXT,
+    org_id INTEGER,
+    -- The signed-in user who caused the event, if any.
+    user_id INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log(at);
+CREATE INDEX IF NOT EXISTS audit_log_org ON audit_log(org_id, id);
+CREATE INDEX IF NOT EXISTS audit_log_user ON audit_log(user_id);
+
+-- Weekly schedule per organization: the expected start time for each
+-- weekday that has a session. Check-ins later than start_time +
+-- grace_minutes count as late.
+CREATE TABLE IF NOT EXISTS schedule (
+    org_id INTEGER NOT NULL REFERENCES organizations(id),
+    -- 0 = Monday ... 6 = Sunday (Python's date.weekday()).
+    weekday INTEGER NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+    -- HH:MM, 24-hour.
+    start_time TEXT NOT NULL,
+    grace_minutes INTEGER NOT NULL DEFAULT 5 CHECK (grace_minutes >= 0),
+    PRIMARY KEY (org_id, weekday)
+);
+
+-- One-off changes to an organization's weekly schedule: a holiday
+-- (start_time NULL) or a different start time, including a session on a
+-- normally free day.
+CREATE TABLE IF NOT EXISTS schedule_exceptions (
+    org_id INTEGER NOT NULL REFERENCES organizations(id),
+    date TEXT NOT NULL,
+    start_time TEXT,
+    grace_minutes INTEGER CHECK (grace_minutes IS NULL OR grace_minutes >= 0),
+    note TEXT,
+    PRIMARY KEY (org_id, date)
+);
+"""
+
+
 def _run_statements(conn, sql_text):
     """Run SQL statements one at a time inside the caller's transaction.
 
@@ -854,12 +1042,22 @@ def _migrate_v7_to_v8(conn):
     for table, name, definition in _V8_COLUMNS:
         if name not in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
+    _run_statements(conn, _V8_SCHEMA)
+
+
+def _migrate_v8_to_v9(conn):
+    """Check-in windows: when check-in opens and its deadline, per weekday and per exception."""
+    for table in ("schedule", "schedule_exceptions"):
+        columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+        for name in ("opens_time", "closes_time"):
+            if name not in columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} TEXT")
     _create_schema(conn)
 
 
 _MIGRATIONS = {0: _migrate_legacy_to_v1, 1: _migrate_v1_to_v2, 2: _migrate_v2_to_v3, 3: _migrate_v3_to_v4,
                4: _migrate_v4_to_v5, 5: _migrate_v5_to_v6, 6: _migrate_v6_to_v7,
-               7: _migrate_v7_to_v8}
+               7: _migrate_v7_to_v8, 8: _migrate_v8_to_v9}
 
 
 def init_db(path=None):

@@ -55,9 +55,14 @@ def login():
         return redirect(destination)
 
     locked = throttle.record_failure(keys)
-    log_event("login_failed", **({"email": email} if email else {}))
+    # A failure for an organization's account shows on that organization's
+    # Privacy page; one that matches no organization is a platform event.
+    target = accounts.find_user(email) if email else None
+    membership = accounts.membership_of(target["id"]) if target else None
+    org_id = membership["org_id"] if membership else None
+    log_event("login_failed", org_id=org_id, **({"email": email} if email else {}))
     if locked:
-        log_event("login_locked", minutes=throttle.LOGIN_WINDOW_SECONDS // 60)
+        log_event("login_locked", org_id=org_id, minutes=throttle.LOGIN_WINDOW_SECONDS // 60)
     flash("That email or password was not correct." if email or not legacy_login_enabled()
           else "That password was not correct.", "danger")
     return login_page(200, email)

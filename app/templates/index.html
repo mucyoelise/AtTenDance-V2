@@ -28,7 +28,9 @@
   <p class="day-summary">
     {% if session_info and session_info.start %}
       Session starts at <strong>{{ session_info.start.strftime("%I:%M %p") }}</strong>
-      ({{ session_info.grace }} min grace){% if session_info.note %} · {{ session_info.note }}{% endif %}.
+      ({{ session_info.grace }} min grace){% if session_info.has_window %}, check-in
+      {{ session_info.opens.strftime("%I:%M %p") if session_info.opens else "any time" }} to
+      {{ session_info.closes.strftime("%I:%M %p") if session_info.closes else "end of day" }}{% endif %}{% if session_info.note %} · {{ session_info.note }}{% endif %}.
       {{ attendees|length }} present, {{ late|length }} late,
       {{ missing|length }} {{ "not yet checked in" if is_today else "absent" }}.
     {% elif schedule_configured %}

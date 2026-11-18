@@ -5,9 +5,15 @@ from app.routes.helpers import valid_date
 from app.security.auth import current_org_id, log_event, org_admin_required
 from app.services import analytics
 from app.services import schedule as schedule_service
-from app.services.organizations import org_today
+from app.services.organizations import get_org, org_today
 
 bp = Blueprint("schedule", __name__)
+
+
+def describe(start, grace, opens, closes):
+    """e.g. "08:00 +5 min, check-in 07:30-09:00" for the audit log."""
+    window = f", check-in {opens or 'any time'}-{closes or 'end of day'}" if opens or closes else ""
+    return f"{start} +{grace} min{window}"
 
 
 @bp.route("/schedule", methods=["GET", "POST"])
@@ -21,13 +27,14 @@ def schedule():
                 flash(error, "danger")
             return redirect(url_for("schedule.schedule"))
         schedule_service.save_weekly(org_id, rows)
-        log_event("schedule_updated", days={analytics.WEEKDAYS[w]: f"{s} +{g} min" for w, s, g in rows})
+        log_event("schedule_updated", days={analytics.WEEKDAYS[w]: describe(s, g, o, c) for w, s, g, o, c in rows})
         flash("Schedule saved.")
         return redirect(url_for("schedule.schedule"))
     today = org_today(org_id)
     weekly, exceptions = schedule_service.overview(org_id, today)
     return render_template("schedule.html", weekdays=analytics.WEEKDAYS, weekly=weekly, exceptions=exceptions,
-                           default_grace=analytics.DEFAULT_GRACE_MINUTES, today=today.isoformat())
+                           default_grace=analytics.DEFAULT_GRACE_MINUTES, today=today.isoformat(),
+                           timezone=get_org(org_id)["timezone"])
 
 
 @bp.route("/schedule/exceptions", methods=["POST"])
@@ -47,9 +54,19 @@ def add_schedule_exception():
     elif request.form.get("grace") and grace is None:
         flash(f"Grace period must be 0 to {schedule_service.MAX_GRACE_MINUTES} minutes.", "danger")
     else:
-        schedule_service.save_exception(current_org_id(), day, start, grace if kind == "session" else None, note)
+        opens = closes = None
+        if kind == "session":
+            opens, closes, error = schedule_service.window_error(
+                day.isoformat(), start, request.form.get("opens", "").strip(), request.form.get("closes", "").strip())
+            if error:
+                flash(error, "danger")
+                return redirect(url_for("schedule.schedule"))
+        schedule_service.save_exception(current_org_id(), day, start, grace if kind == "session" else None, note,
+                                        opens, closes)
         log_event("schedule_exception_saved", date=day.isoformat(),
-                  start=start.strftime("%H:%M") if start else "no session")
+                  start=describe(start.strftime("%H:%M"), grace if grace is not None else "default",
+                                 opens and opens.strftime("%H:%M"), closes and closes.strftime("%H:%M"))
+                  if start else "no session")
         flash("Exception saved.")
     return redirect(url_for("schedule.schedule"))
 

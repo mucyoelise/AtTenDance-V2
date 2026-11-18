@@ -18,8 +18,30 @@ def parse_grace(value, default=None):
     return minutes if 0 <= minutes <= MAX_GRACE_MINUTES else None
 
 
+def window_error(label, start, opens_text, closes_text):
+    """Check an optional check-in window around start. Returns (opens, closes, error).
+
+    Empty fields mean no limit. Otherwise opens <= start < closes.
+    """
+    opens = analytics.parse_time(opens_text) if opens_text else None
+    closes = analytics.parse_time(closes_text) if closes_text else None
+    if opens_text and opens is None:
+        return None, None, f"Enter a valid time when check-in opens for {label}."
+    if closes_text and closes is None:
+        return None, None, f"Enter a valid check-in deadline for {label}."
+    if opens and opens > start:
+        return None, None, f"Check-in for {label} must open at or before the start time."
+    if closes and closes <= start:
+        return None, None, f"The check-in deadline for {label} must be after the start time."
+    return opens, closes, None
+
+
+def _hhmm(value):
+    return value.strftime("%H:%M") if value else None
+
+
 def parse_weekly(form):
-    """Rows of (weekday, "HH:MM", grace) from the schedule form, and error messages."""
+    """Rows of (weekday, start, grace, opens, deadline) from the schedule form, and error messages."""
     rows, errors = [], []
     for weekday, name in enumerate(analytics.WEEKDAYS):
         if form.get(f"day{weekday}") != "on":
@@ -28,10 +50,16 @@ def parse_weekly(form):
         grace = parse_grace(form.get(f"grace{weekday}"), analytics.DEFAULT_GRACE_MINUTES)
         if start is None:
             errors.append(f"Enter a start time for {name}.")
-        elif grace is None:
+            continue
+        if grace is None:
             errors.append(f"Grace period for {name} must be 0 to {MAX_GRACE_MINUTES} minutes.")
-        else:
-            rows.append((weekday, start.strftime("%H:%M"), grace))
+            continue
+        opens, closes, error = window_error(name, start, form.get(f"opens{weekday}", "").strip(),
+                                            form.get(f"closes{weekday}", "").strip())
+        if error:
+            errors.append(error)
+            continue
+        rows.append((weekday, _hhmm(start), grace, _hhmm(opens), _hhmm(closes)))
     return rows, errors
 
 
@@ -46,8 +74,8 @@ def overview(org_id, today, days_back=90):
     return weekly, exceptions
 
 
-def save_exception(org_id, day, start, grace, note):
-    schedule_model.save_exception(org_id, day.isoformat(), start.strftime("%H:%M") if start else None, grace, note)
+def save_exception(org_id, day, start, grace, note, opens=None, closes=None):
+    schedule_model.save_exception(org_id, day.isoformat(), _hhmm(start), grace, note, _hhmm(opens), _hhmm(closes))
 
 
 def delete_exception(org_id, day):
