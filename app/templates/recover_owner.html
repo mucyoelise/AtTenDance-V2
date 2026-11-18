@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block title %}Recover the owner account{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">Recover the owner account</h3>
+  {% if valid %}
+  <p>Choose a new password for <strong>{{ email }}</strong>. Two-step verification will be removed and every device signed out; you will set it up again when you sign in.</p>
+  <form method="post" action="{{ url_for('setup.recover_owner') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    {% set password_label = "New password" %}
+    {% include "_new_password.html" %}
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Recover account</button></div>
+  </form>
+  {% else %}
+  <p>This recovery link is not valid any more: it was already used, has expired, or was replaced by a newer one.</p>
+  <p>On the server, run <code>python -m flask --app app recover-owner</code> for a new link.</p>
+  {% endif %}
+</div>
+{% endblock %}

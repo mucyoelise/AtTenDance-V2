@@ -394,18 +394,6 @@ def test_wrong_confirmations_count_towards_the_lockout(owner):
     assert "Too many failed attempts" in locked.get_data(as_text=True)
 
 
-# ---------------------------------------------------------------- emergency command
-
-def test_reset_password_command_ends_every_session(client, db):
-    make_user("ana@example.org", role="admin")
-    sign_in(client, "ana@example.org")
-    result = flask_app.test_cli_runner().invoke(args=["reset-password", "--email", "ana@example.org",
-                                                      "--password", "a new password!!"])
-    assert result.exit_code == 0
-    assert client.get("/known").status_code == 302
-    assert db.execute("SELECT COUNT(*) AS n FROM user_sessions WHERE revoked_at IS NULL")[0]["n"] == 0
-
-
 def test_links_stay_readable_in_the_raw_email(outbox):
     link = "https://attendance.example.org/reset-password?token=" + "A" * 43
     mailer.send("ana@example.org", "Reset", f"Hello,\n\n{link}\n")

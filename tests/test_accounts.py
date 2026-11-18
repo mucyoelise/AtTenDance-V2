@@ -243,7 +243,7 @@ def test_changing_password_signs_out_other_sessions(db):
 def test_setup_page_until_the_first_account_exists(client, db):
     response = client.get("/login")
     html = response.get_data(as_text=True)
-    assert response.status_code == 503 and "create-owner" in html and "create-admin" in html
+    assert response.status_code == 503 and "setup-token" in html
     make_user("ana@example.org", role="admin")
     assert client.get("/login").status_code == 200
     assert sign_in(client, "ana@example.org").status_code == 302
@@ -271,45 +271,6 @@ def test_old_setup_mode_sessions_are_signed_out(client, db):
 
 def run(*args, input=None):
     return flask_app.test_cli_runner().invoke(args=list(args), input=input)
-
-
-def test_create_owner_and_admin_commands(db):
-    result = run("create-owner", "--email", "Owner@Example.org", "--name", "Olive Owner", "--password", ACCOUNT_PASSWORD)
-    assert result.exit_code == 0, result.output
-    assert accounts.find_user("owner@example.org")["is_platform_owner"] == 1
-    assert "already exists" in run("create-owner", "--email", "owner@example.org", "--name", "X",
-                                   "--password", ACCOUNT_PASSWORD).output
-
-    result = run("create-admin", "--email", "ada@example.org", "--name", "Ada", "--password", ACCOUNT_PASSWORD)
-    assert result.exit_code == 0, result.output
-    membership = accounts.membership_of(accounts.find_user("ada@example.org")["id"])
-    assert (membership["org_id"], membership["role"]) == (DEFAULT, "admin")
-    assert "No organization" in run("create-admin", "--email", "x@example.org", "--name", "X", "--org", "nope",
-                                    "--password", ACCOUNT_PASSWORD).output
-    add_org(db, "Waiting", "waiting", status="pending")
-    assert "not active" in run("create-admin", "--email", "x@example.org", "--name", "X", "--org", "waiting",
-                               "--password", ACCOUNT_PASSWORD).output
-    assert "at least 12" in run("create-admin", "--email", "x@example.org", "--name", "X",
-                                "--password", "short").output
-    assert accounts.find_user("x@example.org") is None, "a failed command leaves no half-made account"
-    assert [e["action"] for e in privacy.audit_entries(DEFAULT) if e["actor"] == "cli"] == ["admin_created"]
-    assert [e["action"] for e in privacy.platform_audit_entries() if e["actor"] == "cli"] == ["owner_created"]
-
-
-def test_create_owner_prompts_for_a_hidden_password(db):
-    result = run("create-owner", "--email", "o@example.org", "--name", "O",
-                 input=f"{ACCOUNT_PASSWORD}\n{ACCOUNT_PASSWORD}\n")
-    assert result.exit_code == 0, result.output
-    assert ACCOUNT_PASSWORD not in result.output
-
-
-def test_reset_password_command_signs_out_sessions(client, db):
-    make_user("ana@example.org", role="admin")
-    sign_in(client, "ana@example.org")
-    assert run("reset-password", "--email", "ana@example.org", "--password", "a reset password!").exit_code == 0
-    assert client.get("/known").status_code == 302
-    assert sign_in(client, "ana@example.org", "a reset password!").status_code == 302
-    assert "No account" in run("reset-password", "--email", "nobody@example.org", "--password", "x" * 12).output
 
 
 def test_failure_tracking_is_bounded(client, monkeypatch):

@@ -1,0 +1,60 @@
+{% extends "layout.html" %}
+{% block title %}Accounts{% endblock %}
+{% block main %}
+<div class="list-card text-start">
+  <div class="list-header">
+    <h3 class="mb-0">Accounts</h3>
+    <span class="badge rounded-pill count-badge">{{ accounts|length }}</span>
+  </div>
+  <form method="get" class="d-flex gap-2 mb-3" role="search">
+    <input class="form-control" name="q" value="{{ query }}" maxlength="254" placeholder="Search by email or name" aria-label="Search accounts">
+    <button class="btn btn-outline" type="submit">Search</button>
+  </form>
+  {% if accounts|length >= limit %}<p class="form-text">Showing the newest {{ limit }}. Search to narrow the list.</p>{% endif %}
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead>
+        <tr>
+          <th scope="col">Account</th>
+          <th scope="col">Organization</th>
+          <th scope="col">Two-step</th>
+          <th scope="col">Last sign-in</th>
+          <th scope="col">Status</th>
+          <th scope="col">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in accounts %}
+        <tr>
+          <td>{{ a.name }}<br><small>{{ a.email }}</small>{% if not a.email_verified_at %}<br><small class="text-muted">email not verified</small>{% endif %}</td>
+          <td>{% if a.is_platform_owner %}Platform owner{% elif a.org_name %}{{ a.org_name }}<br><small>{{ a.role | capitalize }}{% if a.status == 'pending' %} (waiting){% endif %}</small>{% else %}—{% endif %}</td>
+          <td>{{ "On" if a.mfa_enabled_at else "Off" }}</td>
+          <td>{{ a.last_login_at[:16].replace("T", " ") if a.last_login_at else "Never" }}</td>
+          <td>{% if a.disabled_at %}<span class="badge text-bg-danger">Disabled</span>{% else %}Active{% endif %}</td>
+          <td>
+            {% if not a.is_platform_owner %}
+            {% set action = 'enable' if a.disabled_at else 'disable' %}
+            <form method="post" action="{{ url_for('platform.account_action', user_id=a.id, action=action) }}" class="d-inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="q" value="{{ query }}">
+              <button class="btn btn-sm btn-outline" type="submit">{{ "Enable" if a.disabled_at else "Disable" }}</button>
+            </form>
+            {% if a.mfa_enabled_at %}
+            <form method="post" action="{{ url_for('platform.account_action', user_id=a.id, action='reset-mfa') }}" class="d-inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="q" value="{{ query }}">
+              <button class="btn btn-sm btn-outline" type="submit" title="For someone who lost their phone and recovery codes">Reset two-step</button>
+            </form>
+            {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6">No accounts match.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="form-text mt-3">Only reset someone's two-step verification after you have confirmed who they are (for example in person or by phone): it lets anyone with their password sign in.</p>
+</div>
+{% endblock %}

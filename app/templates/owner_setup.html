@@ -1,0 +1,27 @@
+{% extends "layout.html" %}
+{% block title %}Set up AtTenDance{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">Create the platform owner</h3>
+  {% if valid %}
+  <p>The platform owner approves organizations and manages accounts. Next you will set up two-step verification with an authenticator app.</p>
+  <form method="post" action="{{ url_for('setup.owner_setup') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="mb-3">
+      <label class="form-label" for="name">Your name</label>
+      <input class="form-control" id="name" name="name" maxlength="100" value="{{ name }}" required autofocus autocomplete="name">
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="email">Email</label>
+      <input class="form-control" id="email" name="email" type="email" maxlength="254" value="{{ email }}" required autocomplete="username">
+    </div>
+    {% include "_new_password.html" %}
+    <div class="form-actions"><button class="btn btn-primary" type="submit">Create owner account</button></div>
+  </form>
+  {% else %}
+  <p>This setup link is not valid: it was already used, has expired, was replaced by a newer one, or a platform owner already exists.</p>
+  <p>On the server, run <code>python -m flask --app app setup-token</code> for a new link (only while no owner exists).</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -20,7 +20,10 @@ def with_counts():
     """Every organization with its numbers of admins, members and registered people."""
     return get_db().execute(
         "SELECT organizations.*, "
-        "(SELECT COUNT(*) FROM memberships WHERE org_id = organizations.id AND role = 'admin') AS admins, "
+        # Admins who can sign in: an organization without any can get one by invitation.
+        "(SELECT COUNT(*) FROM memberships JOIN users ON users.id = memberships.user_id "
+        "WHERE org_id = organizations.id AND role = 'admin' AND memberships.status = 'active' "
+        "AND users.disabled_at IS NULL) AS admins, "
         "(SELECT COUNT(*) FROM memberships WHERE org_id = organizations.id AND role = 'member') AS members, "
         "(SELECT COUNT(*) FROM people WHERE org_id = organizations.id) AS people "
         "FROM organizations ORDER BY organizations.id")

@@ -107,7 +107,7 @@ python -m flask --app app run
 
 People sign in with an email and password. There are three roles:
 
-- the **platform owner** manages the platform and its organizations. This account is created only from the command line, never through a web page.
+- the **platform owner** manages the platform, its organizations and accounts. This account is created once, with a one-time link printed on the server (see **First start** below).
 - an organization's **administrators** manage its people, members, schedule and check-in windows, time zone, attendance and privacy settings. Their Privacy page shows only their organization's events.
 - **members** belong to an organization. They join with its invite code and register their own face; signed-in check-in during the organization's time window arrives in a later update.
 
@@ -124,18 +124,27 @@ People sign in with an email and password. There are three roles:
 
 Sign-ups are limited to 5 new accounts per address per hour. The platform owner's **Audit log** page (`/platform/audit`) shows events that belong to no single organization: sign-in attempts that matched no organization's account, the owner's own account, face-data encryption and retention clean-ups.
 
-Create the platform owner and the Default organization's administrators from the project folder (each command asks for the password without showing it):
+**First start: the platform owner.** On the server, from the project folder, run:
 
 ```bash
-python -m flask --app app create-owner                  # the platform owner
-python -m flask --app app create-admin                  # an administrator of the Default organization
-python -m flask --app app create-admin --org <slug>     # ... of another organization
-python -m flask --app app reset-password                # set a new password; signs out that account everywhere
+python -m flask --app app setup-token
 ```
 
-In Docker, run the same commands with `docker compose exec app python -m flask --app app ...`.
+It prints a one-time link (valid 60 minutes; running it again replaces it). Open it in a browser, enter the owner's name, email and password, then set up two-step verification. The command and the link stop working once a platform owner exists. Until any account exists, the login page shows these instructions. `PUBLIC_BASE_URL` sets the start of the link; if it is not the address you open the app with, replace that part. `ADMIN_PASSWORD` from earlier versions is no longer used; you can delete it from `.env`.
 
-**First start.** Until an account exists, the login page shows these commands. Create the platform owner and the Default organization's first administrator before you use the app. `ADMIN_PASSWORD` from earlier versions is no longer used; you can delete it from `.env`.
+**Administrators.** On the **Organizations** page the owner can invite an administrator by email to any active organization that has no administrator who can sign in, including the Default organization after a new install. The invitation works once, for 3 days. Someone without an account chooses a name and password; someone who already has an account in that organization (or none) confirms with their password. If the owner sends several invitations, the first one accepted makes the administrator and the others stop working. The new administrator sets up two-step verification first.
+
+**Accounts page** (`/platform/accounts`, owner only): every account with its organization, role, two-step status and last sign-in, searchable by email or name. The owner can **disable** an account (signed out everywhere at once, with an email; if it was an organization's last administrator, the page says so), **enable** it again, or **reset two-step verification** for someone who lost their phone and their recovery codes (they are signed out, and an administrator sets it up again at the next sign-in). Only reset it after confirming who is asking, for example in person or by phone. The owner cannot change their own account there. Each action asks for the password and a code again if the last check is more than 10 minutes old.
+
+**Emergency: the owner is locked out** (forgotten password, or lost phone and recovery codes). Whoever runs the server can run:
+
+```bash
+python -m flask --app app recover-owner --email owner@example.org
+```
+
+It prints a one-time link (valid 30 minutes) to choose a new password. Using it removes the owner's two-step verification, re-enables the account, signs out every device and sends an email. The owner sets up two-step verification again at the next sign-in.
+
+In Docker, run these commands with `docker compose exec app python -m flask --app app ...`. The commands `create-owner`, `create-admin` and `reset-password` of earlier versions were removed; people reset forgotten passwords themselves with **Forgot password?**.
 
 Passwords must be at least 12 characters and are stored as scrypt hashes. Changing a password on the **Account** page signs out that account's other devices. **Account → Devices where you're signed in** lists every browser signed in to the account and can sign any of them out. Sensitive actions (the owner's decisions on organizations, approving or removing members, changing organization settings, removing a person) ask for the password again if it was last checked more than 10 minutes ago (`RECENT_AUTH_MINUTES`). A disabled account cannot sign in, and its open sessions end at once.
 
@@ -166,12 +175,13 @@ SITE_ADDRESS=attendance.example.org docker compose up -d --build   # a domain na
 SITE_ADDRESS=192.168.1.20 docker compose up -d --build             # a LAN address: Caddy's local CA
 ```
 
-Then create the first accounts inside the container (each command asks for the password):
+Then get the one-time link that creates the platform owner, and open it in a browser:
 
 ```bash
-docker compose exec app python -m flask --app app create-owner
-docker compose exec app python -m flask --app app create-admin
+docker compose exec app python -m flask --app app setup-token
 ```
+
+The owner then invites the Default organization's administrator from the **Organizations** page.
 
 Rebuild after pulling new code with the same `up -d --build` command; the database in the `attendance-v2-data` volume is upgraded on first start, after a backup copy is made.
 

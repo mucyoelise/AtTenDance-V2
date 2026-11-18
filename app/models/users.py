@@ -141,3 +141,29 @@ def use_recovery_code(user_id, code_hash, at):
 def recovery_codes_left(user_id):
     return get_db().execute("SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL",
                             user_id)[0]["n"]
+
+
+def active_admin_count(org_id):
+    """Admins of an organization who can sign in (approved, account not disabled)."""
+    return get_db().execute("SELECT COUNT(*) AS n FROM memberships JOIN users ON users.id = memberships.user_id "
+                            "WHERE memberships.org_id = ? AND memberships.role = 'admin' "
+                            "AND memberships.status = 'active' AND users.disabled_at IS NULL", org_id)[0]["n"]
+
+
+def make_admin(org_id, user_id):
+    """Turn an existing membership of this organization into an active admin one."""
+    return get_db().execute("UPDATE memberships SET role = 'admin', status = 'active' WHERE org_id = ? AND user_id = ?",
+                            org_id, user_id) == 1
+
+
+def search(query, limit):
+    """Accounts for the platform owner's Accounts page, newest first, optionally filtered."""
+    like = "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    return get_db().execute(
+        "SELECT users.id, users.email, users.name, users.is_platform_owner, users.created_at, users.last_login_at, "
+        "users.email_verified_at, users.disabled_at, users.mfa_enabled_at, memberships.role, memberships.status, "
+        "organizations.name AS org_name FROM users "
+        "LEFT JOIN memberships ON memberships.user_id = users.id "
+        "LEFT JOIN organizations ON organizations.id = memberships.org_id "
+        "WHERE users.email LIKE ? ESCAPE '\\' OR users.name LIKE ? ESCAPE '\\' "
+        "ORDER BY users.is_platform_owner DESC, users.id DESC LIMIT ?", like, like, limit)
