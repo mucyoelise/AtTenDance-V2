@@ -16,12 +16,18 @@
     Look at the camera to check in. Attendance is recorded once per day.
   </div>
 
-  <a class="btn btn-primary" href="{{ url_for('attendance_done') }}">Done</a>
+  <form class="kiosk-done" action="{{ url_for('attendance_done') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button id="kiosk-done" class="btn btn-primary" type="submit" disabled aria-describedby="kiosk-done-hint">Done</button>
+    <p id="kiosk-done-hint" class="kiosk-done-hint">Done becomes available after you are checked in for the first time today.</p>
+  </form>
 </div>
 
 <script>
 (() => {
   const box = document.getElementById("kiosk-status");
+  const done = document.getElementById("kiosk-done");
+  const hint = document.getElementById("kiosk-done-hint");
   const messages = {
     idle: "Look at the camera to check in. Attendance is recorded once per day.",
     checking: "Recognizing… please hold still.",
@@ -43,6 +49,9 @@
     }
     if (box.textContent !== text) box.textContent = text;
     box.dataset.state = status.state;
+    // The server decides: only a first-time check-in for today enables Done.
+    done.disabled = status.done !== true;
+    hint.hidden = !done.disabled;
   }
   const live = document.querySelector("[data-browser-camera]");
   if (live) {

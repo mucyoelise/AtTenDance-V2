@@ -768,12 +768,36 @@ def attendance():
     return render_template("attendance.html")
 
 
-@app.route("/attendance/status")
-def attendance_status():
-    status = kiosks.get(session_token("attendance_token")).status()
+def finishable_confirmation(kiosk):
+    """The check-in that this kiosk's Done button may confirm, or None.
+
+    Done is only allowed after a first-time check-in for today: the kiosk's
+    latest confirmation must be recent, must not be an "already checked in"
+    result, and today's attendance row must exist with the same time (so a
+    check-in from before midnight cannot be confirmed the next day).
+    """
+    confirmation = kiosk.recent_confirmation(DONE_CONFIRMATION_SECONDS) if kiosk else None
+    if not confirmation or confirmation.already:
+        return None
+    stored = get_db().execute("SELECT time FROM attendance WHERE person_id = ? AND date = ?",
+                              confirmation.person_id, date.today().isoformat())
+    if not stored or stored[0]["time"] != confirmation.time:
+        return None
+    return confirmation
+
+
+def kiosk_status(kiosk):
+    """The kiosk's status for the page, with whether Done is available."""
+    status = kiosk.status()
     if "time" in status:
         status["time"] = clock_time(status["time"])
-    return jsonify(status)
+    status["done"] = finishable_confirmation(kiosk) is not None
+    return status
+
+
+@app.route("/attendance/status")
+def attendance_status():
+    return jsonify(kiosk_status(kiosks.get(session_token("attendance_token"))))
 
 
 # ---------------------------------------------------------------- browser camera
@@ -837,10 +861,7 @@ def attendance_frame():
     token = session_token("attendance_token")
     kiosk = kiosks.get(token)
     payload, code = analyse_frame(token, lambda: make_attendance_processor(gallery, kiosk))
-    status = kiosk.status()
-    if "time" in status:
-        status["time"] = clock_time(status["time"])
-    payload["status"] = status
+    payload["status"] = kiosk_status(kiosk)
     return jsonify(payload), code
 
 
@@ -855,17 +876,25 @@ def register_frame():
     return jsonify(payload), code
 
 
-@app.route("/attendance/done")
+@app.route("/attendance/done", methods=["GET", "POST"])
 def attendance_done():
-    token = session.pop("attendance_token", None)
+    if request.method == "GET":
+        # Done is a form button; an old link or bookmark just reopens the kiosk.
+        return redirect(url_for("attendance"))
+    token = session.get("attendance_token")
     kiosk = kiosks.get(token, create=False) if token else None
-    confirmation = kiosk.recent_confirmation(DONE_CONFIRMATION_SECONDS) if kiosk else None
-    if kiosk:
-        kiosks.discard(token)
-    if confirmation:
-        flash(f"Your attendance has been received, {confirmation.name}. Thank you!", "success")
-    else:
-        flash("We couldn't confirm your attendance. Please try again and wait until your name appears.", "warning")
+    confirmation = finishable_confirmation(kiosk)
+    if not confirmation:
+        # Keep the kiosk session so the person can still check in from the same page.
+        latest = kiosk.recent_confirmation(DONE_CONFIRMATION_SECONDS) if kiosk else None
+        if latest and latest.already:
+            flash(f"{latest.name}, you were already checked in today, so there is nothing new to confirm.", "warning")
+        else:
+            flash("We couldn't confirm your attendance. Please try again and wait until your name appears.", "warning")
+        return redirect(url_for("attendance"))
+    session.pop("attendance_token", None)
+    kiosks.discard(token)
+    flash(f"Your attendance has been received, {confirmation.name}. Thank you!", "success")
     return redirect(url_for("index"))
 
 
