@@ -114,11 +114,11 @@ def test_at_risk_needs_enough_days():
 
 def schedule_weekdays(db, start="08:00", grace=5):
     for weekday in range(5):
-        db.execute("INSERT INTO schedule (weekday, start_time, grace_minutes) VALUES (?, ?, ?)", weekday, start, grace)
+        db.execute("INSERT INTO schedule (org_id, weekday, start_time, grace_minutes) VALUES (1, ?, ?, ?)", weekday, start, grace)
 
 
 def check_in(db, pid, day, when):
-    db.execute("INSERT INTO attendance (person_id, date, time) VALUES (?, ?, ?)", pid, day.isoformat(), when)
+    db.execute("INSERT INTO attendance (org_id, person_id, date, time) VALUES (1, ?, ?, ?)", pid, day.isoformat(), when)
 
 
 def test_report_totals_daily_and_arrivals(db):
@@ -130,7 +130,7 @@ def test_report_totals_daily_and_arrivals(db):
     check_in(db, b, MON, "08:20:00")
     check_in(db, a, MON + timedelta(days=1), "08:02:00")
 
-    report = an.build_report(db, MON, MON + timedelta(days=2), today=MON + timedelta(days=2))
+    report = an.build_report(db, 1, MON, MON + timedelta(days=2), today=MON + timedelta(days=2))
     assert [d["day"] for d in report.daily] == [MON, MON + timedelta(days=1), MON + timedelta(days=2)]
     assert [(d["present"], d["expected"], d["late"]) for d in report.daily] == [(2, 2, 1), (1, 2, 0), (0, 0, 0)]
     assert report.daily[2]["pending"] and report.daily[2]["rate"] is None
@@ -142,7 +142,7 @@ def test_report_totals_daily_and_arrivals(db):
 
 
 def test_report_end_is_capped_at_today(db):
-    report = an.build_report(db, MON, MON + timedelta(days=30), today=MON)
+    report = an.build_report(db, 1, MON, MON + timedelta(days=30), today=MON)
     assert report.end == MON
 
 
@@ -152,12 +152,12 @@ def test_day_overview_lists_absentees(db):
     b = add_person(db, "Bo", "Kamali", None, fake_encoding(2))
     db.execute("UPDATE people SET created_at = '2026-01-01'")
     check_in(db, a, MON, "08:30:00")
-    overview = an.day_overview(db, MON, today=MON + timedelta(days=1))
+    overview = an.day_overview(db, 1, MON, today=MON + timedelta(days=1))
     assert [(p["first_name"], p["status"], p["minutes_late"]) for p in overview["present"]] == [("Ana", "late", 30)]
     assert [(p["first_name"], p["status"]) for p in overview["missing"]] == [("Bo", "absent")]
-    today_view = an.day_overview(db, MON, today=MON)
+    today_view = an.day_overview(db, 1, MON, today=MON)
     assert today_view["missing"][0]["status"] == "pending"
-    weekend = an.day_overview(db, MON + timedelta(days=5), today=MON + timedelta(days=6))
+    weekend = an.day_overview(db, 1, MON + timedelta(days=5), today=MON + timedelta(days=6))
     assert weekend["session"] is None and weekend["missing"] == []
 
 

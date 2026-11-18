@@ -54,28 +54,41 @@ AUDIT_ACTIONS = {
     "schedule_updated": "Weekly schedule changed",
     "schedule_exception_saved": "Schedule exception saved",
     "schedule_exception_removed": "Schedule exception removed",
+    "org_timezone_changed": "Organization time zone changed",
 }
 
 
-def audit(action, actor, person_id=None, details=None, ip=None):
-    """Append an audit event. Never pass biometric data in details."""
+def audit(action, actor, person_id=None, details=None, ip=None, org_id=None):
+    """Append an audit event. Never pass biometric data in details.
+
+    org_id is the organization the event concerns; None marks a platform-wide
+    event such as encrypting all face data or the retention purge.
+    """
     try:
         get_db().execute(
-            "INSERT INTO audit_log (at, actor, action, person_id, details, ip) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO audit_log (at, actor, action, person_id, details, ip, org_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
             datetime.now().isoformat(timespec="seconds"), actor, action, person_id,
-            json.dumps(details, sort_keys=True) if details else None, ip,
+            json.dumps(details, sort_keys=True) if details else None, ip, org_id,
         )
     except Exception:
         # Auditing must never break check-in or admin work.
         log.exception("Could not write audit event %s", action)
 
 
-def audit_entries(action=None, limit=200):
+def audit_entries(org_id, action=None, limit=200):
+    """Recent events for one organization, plus platform-wide events.
+
+    Platform-wide events (org_id NULL) are shown while every admin manages the
+    Default organization; once organization admins exist they move to the
+    platform owner's view.
+    """
     db = get_db()
+    scope = "(org_id = ? OR org_id IS NULL)"
     if action:
-        rows = db.execute("SELECT * FROM audit_log WHERE action = ? ORDER BY id DESC LIMIT ?", action, limit)
+        rows = db.execute(f"SELECT * FROM audit_log WHERE {scope} AND action = ? ORDER BY id DESC LIMIT ?",
+                          org_id, action, limit)
     else:
-        rows = db.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", limit)
+        rows = db.execute(f"SELECT * FROM audit_log WHERE {scope} ORDER BY id DESC LIMIT ?", org_id, limit)
     for row in rows:
         row["label"] = AUDIT_ACTIONS.get(row["action"], row["action"])
         row["details"] = json.loads(row["details"]) if row["details"] else {}

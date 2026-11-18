@@ -132,7 +132,7 @@ def test_encoding_round_trip_and_validation():
 
 def test_deleting_person_cascades(db):
     pid = add_person(db, "A", "B", None, fake_encoding(5), fake_encoding(6))
-    db.execute("INSERT INTO attendance (person_id, date, time) VALUES (?, '2026-01-01', '08:00:00')", pid)
+    db.execute("INSERT INTO attendance (org_id, person_id, date, time) VALUES (1, ?, '2026-01-01', '08:00:00')", pid)
     db.execute("DELETE FROM people WHERE id = ?", pid)
     assert db.execute("SELECT COUNT(*) AS n FROM attendance")[0]["n"] == 0
     assert db.execute("SELECT COUNT(*) AS n FROM face_encodings")[0]["n"] == 0

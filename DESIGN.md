@@ -26,13 +26,30 @@ Face encodings are biometric data and still need careful handling. Keep the data
 
 The version 2 upgrade moves each person's single encoding from `people.face_encoding` into `face_encodings`. It rebuilds `people` instead of using `DROP COLUMN`, which SQLite rejects for table definitions containing comments. The version 1 upgrade converts pickled encodings to raw floats (through an unpickler that only accepts numpy array reconstruction), stores phone numbers as text, converts check-in times from `04:13 PM` to `16:13:00`, keeps the earliest check-in per person and day, and adds `ON DELETE CASCADE` from `attendance` to `people`. Times are stored in 24-hour form so `ORDER BY time` is chronological; the `clock_time` template filter and the CSV export show them as `04:13 PM`.
 
+## Organizations (schema v5)
+
+V2 is becoming multi-organization. Schema v5 lays the groundwork without changing what users see: everything belongs to organization 1, the **Default organization**, and the app still runs as one organization.
+
+- **`organizations`** holds a name, a unique slug, a status (`pending`, `active`, `rejected`, `suspended`) and an IANA time zone.
+- **`people`, `attendance`, `schedule` and `schedule_exceptions`** carry `org_id`. The schedule keys become `(org_id, weekday)` and `(org_id, date)`. `face_encodings` and `consents` belong to a person, and through them to that person's organization.
+- **`attendance` references `people(id, org_id)`** with a foreign key on both columns, which `people`'s `UNIQUE (id, org_id)` makes possible. SQLite therefore refuses a check-in filed under a different organization from the person's, even if application code got it wrong.
+- **`audit_log.org_id`** is the organization an event concerns. It is `NULL` for platform-wide events (face encryption, the retention purge). The privacy page shows the organization's events and platform-wide events; platform-wide events will move to the platform owner's view once organization admins exist.
+
+**Where the organization comes from.** `current_org_id()` in `app.py` is the only source of the organization for a request. It is derived on the server, never from a URL, form or request body; for now it always returns the Default organization. Every query for people, attendance, schedules, faces and audit events filters by it. A record from another organization is reported as not found (404), so its existence is not revealed. `record_attendance()` takes the organization from the person being checked in.
+
+**One face gallery per organization.** `GalleryRegistry` keeps one `FaceGallery` per organization and loads only that organization's encodings, so a face can only match someone in the same organization. Changes invalidate only the affected organization's gallery.
+
+**Time zones.** `organizations.org_now()` and `org_today()` give the organization's local time. Check-in dates and times, `people.created_at` and "today" on admin pages use it. Dates and times are still stored as local ISO strings. The Default organization's zone is `DEFAULT_TIMEZONE`, else the server's zone (`TZ` or `/etc/localtime`), else UTC. `flask --app app org-timezone [ZONE]` shows or changes it. This matters in Docker, where the server clock is UTC. The retention purge still runs by the server's date.
+
+**Upgrade.** The v4 → v5 step renames the four tables, creates the v5 tables and copies every row into the Default organization with its ids unchanged. It then checks foreign keys, all in one transaction after the usual backup. Steps 1–4 use a frozen copy of the v4 schema (`_V4_SCHEMA`), because `schema.sql` now describes v5.
+
 ## Camera flow
 
 `/video_feed/attendance` and `/video_feed/register` each create a `VideoCamera` with a processor from `recognition.py`. `VideoCamera.frames()` streams every camera frame as JPEG. A `FrameAnalyzer` thread runs the processor on the newest frame whenever it is free; frames that arrive while it is busy are streamed without analysis, so slow recognition never stalls the video. The processor returns labelled boxes, which the stream draws on each frame until they are 1.5 seconds old.
 
 Detection runs on a half-size copy of the frame. Encodings are computed from the full-size frame at the detected location, which gives the encoder more detail than the quarter-size frames used before.
 
-`FaceGallery` keeps every registered encoding in memory as one numpy matrix. It reloads after registration, editing or removal, and at least every 60 seconds to pick up changes made by another process. A face is matched to the person with the closest encoding:
+`FaceGallery` keeps one organization's registered encodings in memory as one numpy matrix (see [Organizations](#organizations-schema-v5)). It reloads after registration, editing or removal, and at least every 60 seconds to pick up changes made by another process. A face is matched to the person with the closest encoding:
 
 - distance at most `MATCH_TOLERANCE` (0.45), and at least `AMBIGUITY_MARGIN` (0.04) closer than any other person: **known**;
 - distance at most `UNCERTAIN_TOLERANCE` (0.55), or two people too close to call: **uncertain** (never recorded);

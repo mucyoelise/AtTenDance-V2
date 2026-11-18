@@ -18,6 +18,8 @@ Definitions
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 
+from organizations import org_today
+
 DEFAULT_GRACE_MINUTES = 5
 AT_RISK_RATE = 0.75
 AT_RISK_CONSECUTIVE = 3
@@ -70,11 +72,12 @@ def to_date(value):
     return date.fromisoformat(str(value)[:10])
 
 
-def load_schedule(db):
+def load_schedule(db, org_id):
     weekly = {row["weekday"]: (parse_time(row["start_time"]), row["grace_minutes"])
-              for row in db.execute("SELECT weekday, start_time, grace_minutes FROM schedule")}
+              for row in db.execute("SELECT weekday, start_time, grace_minutes FROM schedule WHERE org_id = ?", org_id)}
     exceptions = {to_date(row["date"]): (parse_time(row["start_time"]), row["grace_minutes"], row["note"])
-                  for row in db.execute("SELECT date, start_time, grace_minutes, note FROM schedule_exceptions")}
+                  for row in db.execute("SELECT date, start_time, grace_minutes, note FROM schedule_exceptions "
+                                        "WHERE org_id = ?", org_id)}
     return Schedule(weekly, exceptions)
 
 
@@ -231,13 +234,14 @@ class Report:
         return [p for p in self.people if p.at_risk]
 
 
-def build_report(db, start, end, today=None):
-    today = today or date.today()
+def build_report(db, org_id, start, end, today=None):
+    today = today or org_today(org_id)
     end = min(end, today)
-    schedule = load_schedule(db)
-    people = db.execute("SELECT id, first_name, last_name, created_at FROM people ORDER BY last_name, first_name")
-    rows = db.execute("SELECT person_id, date, time FROM attendance WHERE date BETWEEN ? AND ?",
-                      start.isoformat(), end.isoformat())
+    schedule = load_schedule(db, org_id)
+    people = db.execute("SELECT id, first_name, last_name, created_at FROM people WHERE org_id = ? "
+                        "ORDER BY last_name, first_name", org_id)
+    rows = db.execute("SELECT person_id, date, time FROM attendance WHERE org_id = ? AND date BETWEEN ? AND ?",
+                      org_id, start.isoformat(), end.isoformat())
     by_person = {}
     for row in rows:
         by_person.setdefault(row["person_id"], {})[to_date(row["date"])] = row["time"]
@@ -283,17 +287,18 @@ def arrival_bin(minutes):
     return ARRIVAL_BINS[-1][0]
 
 
-def day_overview(db, day, today=None):
-    """Everyone expected on one day, with status, for the attendance page."""
-    today = today or date.today()
-    schedule = load_schedule(db)
-    sessions = session_days(schedule, day, day,
-                            attendance_days=[day] if db.execute("SELECT 1 FROM attendance WHERE date = ? LIMIT 1", day.isoformat()) else [])
+def day_overview(db, org_id, day, today=None):
+    """Everyone in the organization expected on one day, with status, for the attendance page."""
+    today = today or org_today(org_id)
+    schedule = load_schedule(db, org_id)
+    any_check_in = db.execute("SELECT 1 FROM attendance WHERE org_id = ? AND date = ? LIMIT 1", org_id, day.isoformat())
+    sessions = session_days(schedule, day, day, attendance_days=[day] if any_check_in else [])
     session = sessions.get(day)
     rows = db.execute(
         "SELECT people.id, first_name, last_name, contact, created_at, attendance.time FROM people "
         "LEFT JOIN attendance ON attendance.person_id = people.id AND attendance.date = ? "
-        "ORDER BY attendance.time IS NULL, attendance.time, last_name, first_name", day.isoformat())
+        "WHERE people.org_id = ? "
+        "ORDER BY attendance.time IS NULL, attendance.time, last_name, first_name", day.isoformat(), org_id)
     present, missing = [], []
     for row in rows:
         if row["time"]:
