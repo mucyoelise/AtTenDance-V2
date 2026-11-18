@@ -1,12 +1,14 @@
 """Asking for a new organization, and an organization admin's settings page."""
-from flask import Blueprint, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from app import timezones
 from app.models.db import transaction
+from app.routes.helpers import notify
 from app.security import throttle
 from app.security.auth import current_org_id, current_user, log_event, org_admin_required, sign_in
 from app.services import accounts, members
 from app.services import organizations as orgs
+
 
 bp = Blueprint("organizations", __name__)
 
@@ -25,8 +27,8 @@ def request_organization():
     ask if it has no organization and no request waiting.
     """
     user = current_user()
-    if (user and not orgs.can_request(user)) or getattr(g, "legacy_admin", False):
-        flash("This account already belongs to an organization or has a request waiting.", "warning")
+    if (user and not orgs.can_request(user)):
+        notify("This account already belongs to an organization or has a request waiting.", "warning")
         return redirect(url_for("auth.account") if user else url_for("public.index"))
     if request.method == "GET":
         return _request_form()
@@ -38,7 +40,7 @@ def request_organization():
             org_id = orgs.request_organization(user["id"], form["org_name"], form["timezone"])
         else:
             if not throttle.signup_allowed(client):
-                flash("Too many new accounts from this address. Try again in an hour.", "danger")
+                notify("Too many new accounts from this address. Try again in an hour.", "danger")
                 return _request_form(form, 429)
             password = request.form.get("password", "")
             if password != request.form.get("confirm_password", ""):
@@ -50,10 +52,10 @@ def request_organization():
             throttle.record_signup(client)
             sign_in(accounts.get_user(user_id))
     except (accounts.AccountError, orgs.OrganizationError) as error:
-        flash(str(error), "danger")
+        notify(str(error), "danger")
         return _request_form(form)
     log_event("organization_requested", org_id=org_id, name=orgs.get_org(org_id)["name"])
-    flash("Your request has been sent. The platform owner will review it; you can follow it on this page.")
+    notify("Your request has been sent. The platform owner will review it; you can follow it on this page.")
     return redirect(url_for("auth.account"))
 
 

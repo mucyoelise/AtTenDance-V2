@@ -221,7 +221,7 @@ def test_access_matrix_is_enforced(clients):
         url = url_for_rule(rule, pid)
         method = "GET" if "GET" in rule.methods else "POST"
         for who, client in sessions.items():
-            token = csrf_from(client, "/login")
+            token = csrf_from(client, "/join" if who == "anonymous" else "/account")
             response = client.open(url, method=method, data={"csrf_token": token}, headers={"X-CSRF-Token": token})
             allowed = who in ALLOWED[level]
             # A member got past access control when check-in only stops them for their own

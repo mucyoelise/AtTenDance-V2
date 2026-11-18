@@ -21,11 +21,11 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-Create a `.env` file in the project folder (copy `.env.example`). Use new values, not those of a V1 installation. Set your administrator password and a stable, random session secret:
+Create a `.env` file in the project folder (copy `.env.example`). Use new values, not those of a V1 installation. Set a stable, random session secret and your organization's time zone:
 
 ```dotenv
-ADMIN_PASSWORD=replace-with-a-long-unique-password
 FLASK_SECRET_KEY=replace-with-a-generated-secret
+DEFAULT_TIMEZONE=Africa/Kigali
 ```
 
 Generate the secret once and paste the output as the `FLASK_SECRET_KEY` value:
@@ -34,7 +34,7 @@ Generate the secret once and paste the output as the `FLASK_SECRET_KEY` value:
 python -c 'import secrets; print(secrets.token_hex(32))'
 ```
 
-Set `SESSION_COOKIE_SECURE=1` as well if the app is served over HTTPS. Keep `.env` private. It is excluded from Git by `.gitignore`, so a new checkout needs its own configuration. Flask loads it automatically when started through the Flask CLI with `python-dotenv` installed. Restart Flask after changing these values.
+Without `FLASK_SECRET_KEY` the app warns at startup and signs everyone out whenever it restarts. Set `SESSION_COOKIE_SECURE=1` as well if the app is served over HTTPS. Keep `.env` private. It is excluded from Git by `.gitignore`, so a new checkout needs its own configuration. Flask loads it automatically when started through the Flask CLI with `python-dotenv` installed. Restart Flask after changing these values.
 
 ### Optional settings
 
@@ -48,6 +48,7 @@ Add any of these to `.env`:
 | `FACE_ENCRYPTION_KEY` | none | Encrypts stored face encodings. See below. |
 | `ATTENDANCE_RETENTION_DAYS` | keep forever | Delete check-ins older than this many days. |
 | `AUDIT_RETENTION_DAYS` | `365` | Delete audit-log events older than this many days; `never` keeps them. |
+| `SESSION_LIFETIME_HOURS` | `12` | A signed-in session ends after this many hours without a request. |
 | `DEFAULT_TIMEZONE` | the server's zone | The organization's time zone (an IANA name such as `Africa/Kigali`). Check-in dates and times use it. It is read when the database is created or upgraded to schema v5; afterwards use `python -m flask --app app org-timezone Africa/Kigali`. **Set it for Docker**, where the server clock is UTC. |
 
 Expired records are deleted once a day while the app runs, or on demand with `python -m flask --app app purge-expired`.
@@ -81,7 +82,7 @@ source .venv/bin/activate
 python -m flask --app app run
 ```
 
-`.flaskenv` makes `flask run` use port 5001, so V1 can keep port 5000. You do not need to export the password or session secret each time. Open <http://127.0.0.1:5001/>. The public landing page lets registered people open the attendance camera without logging in. Use **Log in**, or open <http://127.0.0.1:5001/login>. Stop the server with `Ctrl+C`.
+`.flaskenv` makes `flask run` use port 5001, so V1 can keep port 5000. You do not need to export the session secret each time. Open <http://127.0.0.1:5001/>. From the landing page people log in, join their organization with an invite code, or register a new organization; members check in on **Mark attendance** after signing in. Stop the server with `Ctrl+C`.
 
 ### Accounts
 
@@ -111,7 +112,7 @@ python -m flask --app app reset-password                # set a new password; si
 
 In Docker, run the same commands with `docker compose exec app python -m flask --app app ...`.
 
-**Setup mode.** Until a platform owner account exists, signing in with an empty email and the `ADMIN_PASSWORD` from `.env` still works as the Default organization's administrator, as in earlier versions. Creating the owner ends setup mode: `ADMIN_PASSWORD` stops working and sessions that used it are signed out. Create an administrator account with `create-admin` first, so you can still manage the Default organization.
+**First start.** Until an account exists, the login page shows these commands. Create the platform owner and the Default organization's first administrator before you use the app. `ADMIN_PASSWORD` from earlier versions is no longer used; you can delete it from `.env`.
 
 Passwords must be at least 12 characters and are stored as scrypt hashes. Changing a password on the **Account** page signs out that account's other sessions.
 
@@ -135,14 +136,21 @@ AtTenDance keeps kiosk state and the face cache in memory, so it runs as **one**
 
 ### Docker
 
-> The Docker files were written without Docker available and have not been built yet. Please report anything that needs fixing.
-
-`docker-compose.yml` runs the app behind [Caddy](https://caddyserver.com/), which provides HTTPS automatically:
+`docker-compose.yml` runs the app behind [Caddy](https://caddyserver.com/), which provides HTTPS automatically. Before the first start, put `DEFAULT_TIMEZONE` (e.g. `Africa/Kigali`) in `.env`: the container's clock runs on UTC, and the Default organization takes its time zone from this setting when the database is created or upgraded. Administrators can change it later on the Organization page.
 
 ```bash
 SITE_ADDRESS=attendance.example.org docker compose up -d --build   # a domain name: trusted certificate
 SITE_ADDRESS=192.168.1.20 docker compose up -d --build             # a LAN address: Caddy's local CA
 ```
+
+Then create the first accounts inside the container (each command asks for the password):
+
+```bash
+docker compose exec app python -m flask --app app create-owner
+docker compose exec app python -m flask --app app create-admin
+```
+
+Rebuild after pulling new code with the same `up -d --build` command; the database in the `attendance-v2-data` volume is upgraded on first start, after a backup copy is made.
 
 The compose project is named `attendance-v2` and Caddy publishes host ports 8080 (HTTP) and 8443 (HTTPS), so it never takes over V1's containers, volumes or ports 80/443. Open `https://<address>:8443/`. Change the ports with `HTTP_PORT` and `HTTPS_PORT`; use 80 and 443 only on a machine where V1 is not deployed. A public domain with a Let's Encrypt certificate needs ports 80 and 443. Caddy's automatic redirect from HTTP points to port 443, so with the default ports open the `https://` address directly.
 
@@ -188,7 +196,7 @@ See DESIGN.md, "Code layout", for the rules between these layers.
 
 ## Features
 
-- Public visitors can mark attendance for already registered people. Only an organization's administrators can open its attendance history, contact details, registration, editing, deletion and CSV export, and only for their own organization. Roles are checked against the database on every request, so a removed account or role stops working immediately.
+- Only signed-in members can check in, with their own face and during their organization's check-in window. Only an organization's administrators can open its attendance history, contact details, registration, editing, deletion and CSV export, and only for their own organization. Roles are checked against the database on every request, so a removed account or role stops working immediately.
 - **Schedule.** On the Schedule page, set a start time and grace period for each weekday with a session, and add exceptions for holidays or one-off start times. Each day and exception can also have a **check-in window**: when check-in opens and its deadline (check-in opens ≤ start time < deadline; empty means no limit). The window is shown on the attendance page; member check-in will only be possible inside it (next update). Times use the organization's time zone, which administrators change on the Organization page. Check-ins later than the start time plus the grace period are late; registered people without a check-in on a session day are absent from the day they were registered. Until a schedule is set, days on which anyone checked in count as session days and nobody is marked late.
 - **Dashboard.** Attendance rate, late arrivals, average lateness and people at risk (attendance below 75%, or 3 or more absences in a row) for the last 7, 30 or 90 days or a custom range; a daily attendance-rate chart and an arrival-time chart, each with a table view; and a per-person summary, exportable as CSV.
 - Attendance can be filtered by day. The attendance list shows each attendee's last name, first name, phone number, check-in time and status (on time, or late by how many minutes), followed by everyone absent that day.

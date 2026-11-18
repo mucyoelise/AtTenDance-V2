@@ -9,7 +9,7 @@ from app.models import db as db_module
 from app.models import migrations
 from app.security import throttle
 from conftest import flask_app
-from conftest import (ACCOUNT_PASSWORD, PASSWORD, add_org, add_person, csrf_from, fake_encoding,
+from conftest import (ACCOUNT_PASSWORD, add_org, add_person, csrf_from, fake_encoding,
                       make_user, sign_in)
 
 DEFAULT = db_module.DEFAULT_ORG_ID
@@ -118,7 +118,8 @@ def test_wrong_password_and_unknown_email_look_the_same(client, db):
 def test_sign_in_starts_a_new_session(client, db):
     make_user("ana@example.org", role="admin")
     client.get("/login")
-    client.get("/attendance")  # a visitor session with a kiosk token
+    with client.session_transaction() as sess:
+        sess["attendance_token"] = "planted"  # a session an attacker created and planted
     before = session_id(client)
     assert before
     sign_in(client, "ana@example.org")
@@ -237,31 +238,33 @@ def test_changing_password_signs_out_other_sessions(db):
     assert privacy.audit_entries(DEFAULT, "password_changed")
 
 
-# ---------------------------------------------------------------- setup mode
+# ---------------------------------------------------------------- no setup mode (removed in 5h)
 
-def test_setup_mode_ends_when_the_owner_account_exists(legacy_admin, db):
-    assert legacy_admin.get("/known").status_code == 200
-    assert "Setup mode" in flask_app.test_client().get("/login").get_data(as_text=True)
-    make_user("owner@example.org", owner=True)
-    response = legacy_admin.get("/known")
-    assert response.status_code == 302, "the ADMIN_PASSWORD session is signed out"
-    fresh = flask_app.test_client()
-    attempt = fresh.post("/login", data={"password": PASSWORD, "csrf_token": csrf_from(fresh)})
-    assert attempt.status_code == 200 and "not correct" in attempt.get_data(as_text=True)
-    assert "Setup mode" not in fresh.get("/login").get_data(as_text=True)
-
-
-def test_setup_page_without_any_way_to_sign_in(client, monkeypatch):
-    monkeypatch.delenv("ADMIN_PASSWORD")
+def test_setup_page_until_the_first_account_exists(client, db):
     response = client.get("/login")
-    assert response.status_code == 503 and "create-owner" in response.get_data(as_text=True)
-
-
-def test_accounts_still_sign_in_without_admin_password(client, db, monkeypatch):
-    monkeypatch.delenv("ADMIN_PASSWORD")
+    html = response.get_data(as_text=True)
+    assert response.status_code == 503 and "create-owner" in html and "create-admin" in html
     make_user("ana@example.org", role="admin")
     assert client.get("/login").status_code == 200
     assert sign_in(client, "ana@example.org").status_code == 302
+
+
+def test_admin_password_no_longer_signs_anyone_in(client, db, monkeypatch):
+    monkeypatch.setenv("ADMIN_PASSWORD", "an old setup password")
+    make_user("ana@example.org", role="admin")
+    attempt = client.post("/login", data={"password": "an old setup password", "csrf_token": csrf_from(client)})
+    assert attempt.status_code == 200 and "not correct" in attempt.get_data(as_text=True)
+    assert client.get("/known").status_code == 302
+
+
+def test_old_setup_mode_sessions_are_signed_out(client, db):
+    make_user("ana@example.org", role="admin")
+    client.get("/join")
+    with client.session_transaction() as sess:
+        sess["admin"] = True  # what an ADMIN_PASSWORD sign-in used to store
+    assert client.get("/known").status_code == 302
+    with client.session_transaction() as sess:
+        assert "admin" not in sess
 
 
 # ---------------------------------------------------------------- command line

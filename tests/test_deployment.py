@@ -17,7 +17,7 @@ from app.security import throttle
 from app.services import attendance as attendance_service
 from conftest import flask_app
 import app as app_package
-from conftest import add_member_person, add_person, csrf_from, fake_encoding
+from conftest import add_member_person, add_person, csrf_from, fake_encoding, make_user, sign_in
 
 
 def jpeg(width=320, height=240, seed=0):
@@ -165,8 +165,9 @@ def test_version_is_v2():
     assert app_package.APP_VERSION.startswith("2.")
 
 
-def test_session_cookie_is_separate_from_v1(client):
-    client.get("/login")
+def test_session_cookie_is_separate_from_v1(client, db):
+    make_user("ana@example.org", role="admin")
+    sign_in(client, "ana@example.org")
     assert client.get_cookie("attendance_v2_session") is not None
     assert client.get_cookie("session") is None
 

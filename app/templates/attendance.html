@@ -61,7 +61,7 @@
 </div>
 
 {% if person and person.samples and not checked_in and window.state == "open" %}
-<script>
+<script nonce="{{ csp_nonce() }}">
 (() => {
   const box = document.getElementById("kiosk-status");
   const done = document.getElementById("kiosk-done");

@@ -168,7 +168,9 @@ def attendance_done():
 
 @bp.route("/video_feed/<mode>")
 def video_feed(mode):
-    if mode not in {"attendance", "register", "self"}:
+    # Only stream the server's own webcam when the app is set up to use it;
+    # otherwise nobody may open it (the default is each browser's camera).
+    if config.CAMERA_SOURCE != "server" or mode not in {"attendance", "register", "self"}:
         return apology("Unknown camera mode.", 404)
     if mode == "register" and not is_org_admin():
         return redirect(url_for("auth.login", next=request.path))

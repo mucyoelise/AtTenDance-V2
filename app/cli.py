@@ -57,11 +57,10 @@ def org_timezone_command(zone):
 @_password_option
 @_echo_account_error
 def create_owner_command(email, name, password):
-    """Create the platform owner account. This ends setup mode: ADMIN_PASSWORD
-    no longer signs in, and sessions that used it are signed out."""
+    """Create the platform owner account (approves organizations; not an organization admin)."""
     user_id = accounts.create_user(email, name, password, owner=True)
     audit("owner_created", "cli", details={"email": accounts.normalize_email(email)}, user_id=user_id)
-    click.echo(f"Platform owner {accounts.normalize_email(email)} created. ADMIN_PASSWORD sign-in is now disabled.")
+    click.echo(f"Platform owner {accounts.normalize_email(email)} created.")
 
 
 @click.command("create-admin")

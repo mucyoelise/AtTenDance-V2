@@ -206,7 +206,7 @@ def test_duplicate_face_never_reveals_whose_it_is(member, db):
 
 def test_self_registration_frames_need_an_active_member(db):
     anonymous = flask_app.test_client()
-    t2 = csrf_from(anonymous, "/login")
+    t2 = csrf_from(anonymous, "/join")
     assert anonymous.post("/api/frames/self", headers={"X-CSRF-Token": t2}).status_code == 401
     owner = flask_app.test_client()
     make_user("owner@example.org", owner=True)
