@@ -13,7 +13,7 @@ from app.services import accounts, members, privacy
 from app.services import faces as faces_service
 from app.services import organizations as orgs
 from app.services import people as people_service
-from conftest import (ACCOUNT_PASSWORD, add_org, add_person, csrf_from, default_gallery, fake_encoding, flask_app,
+from conftest import (ACCOUNT_PASSWORD, emails, finish_signup, add_org, add_person, csrf_from, default_gallery, fake_encoding, flask_app,
                       make_user, sign_in)
 
 
@@ -29,10 +29,14 @@ def code(db):
     return orgs.new_invite_code(DEFAULT_ORG_ID)
 
 
-def join(client, code, **changes):
+def join(client, code, verify=True, **changes):
+    """Sign up with an invite code; with verify (and a valid code), also confirm the email and log in."""
     data = {"code": code, "name": "Mo Member", "email": "mo@example.org", "password": ACCOUNT_PASSWORD,
             "confirm_password": ACCOUNT_PASSWORD, **changes, "csrf_token": csrf_from(client, "/join")}
-    return client.post("/join", data=data)
+    response = client.post("/join", data=data)
+    if verify and "Check your email" in response.get_data(as_text=True) and emails(to=data["email"]):
+        finish_signup(client, data["email"])
+    return response
 
 
 def membership(email):
@@ -85,7 +89,7 @@ def test_v7_database_gains_member_status_and_linked_people(tmp_path):
 
 def test_visitor_joins_as_a_member_and_never_as_admin(client, db, code):
     response = join(client, code.lower()[:4] + "-" + code[4:8] + " " + code[8:], role="admin", is_platform_owner="1")
-    assert response.status_code == 302 and response.headers["Location"].endswith("/account")
+    assert response.status_code == 200 and "Check your email" in response.get_data(as_text=True)
     m = membership("mo@example.org")
     assert (m["org_id"], m["role"], m["status"]) == (DEFAULT_ORG_ID, "member", "active")
     assert accounts.find_user("mo@example.org")["is_platform_owner"] == 0

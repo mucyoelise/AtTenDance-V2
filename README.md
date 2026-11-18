@@ -100,6 +100,10 @@ People sign in with an email and password. There are three roles:
 - an organization's **administrators** manage its people, members, schedule and check-in windows, time zone, attendance and privacy settings. Their Privacy page shows only their organization's events.
 - **members** belong to an organization. They join with its invite code and register their own face; signed-in check-in during the organization's time window arrives in a later update.
 
+**Signing up.** **Sign up** (`/signup`) offers two ways: joining an organization with its invite code, or registering a new organization. Either way the person then gets an email with a link to confirm their address. Until they confirm it, they can sign in but only see the "Confirm your email" page (with a button to send a new link, at most 3 an hour), and their request to join or their organization request is not shown to anyone for approval. The sign-up page answers the same whether or not the address already has an account; an existing account's owner gets an email explaining how to sign in instead.
+
+**Forgot password.** **Forgot password?** on the login page sends a link to choose a new password. The page answers the same for any address. The link works once, for 30 minutes; asking again replaces it. Choosing the new password signs the account out on every device and sends a notice. On the **Account** page people can change their name, their password (a notice is emailed) and their email address (with their password; the change happens once they open the link sent to the new address, and the old address is told).
+
 **New organizations.** Anyone can open **Register your organization** (`/organizations/new`) on the landing or login page, create an account and ask for an organization. The request waits for the platform owner, who approves or declines it on the **Organizations** page (`/platform`), and can later suspend or reactivate an organization. On approval the person who asked becomes the organization's administrator, and the organization gets:
 
 - an **Organization ID**, a short readable name such as `kigali-high-school`;

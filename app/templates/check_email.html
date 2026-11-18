@@ -1,0 +1,9 @@
+{% extends "layout.html" %}
+{% block title %}Check your email{% endblock %}
+{% block main %}
+<div class="form-card text-start">
+  <h3 class="form-title">Check your email</h3>
+  <p>We sent a message to <strong>{{ email }}</strong>. Open the link in it to confirm your address and finish signing up.</p>
+  <p class="form-text">Nothing there after a few minutes? Check your spam folder, or <a href="{{ url_for('auth.login') }}">log in</a> to send a new link. If you already have an account with this address, the message explains how to sign in.</p>
+</div>
+{% endblock %}

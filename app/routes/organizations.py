@@ -2,11 +2,10 @@
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
 from app import timezones
-from app.models.db import transaction
 from app.messages import notify
 from app.security import throttle
-from app.security.auth import current_org_id, current_user, log_event, org_admin_required, recent_auth_required, sign_in
-from app.services import accounts, members
+from app.security.auth import current_org_id, current_user, log_event, org_admin_required, recent_auth_required
+from app.services import accounts, members, registration
 from app.services import organizations as orgs
 
 
@@ -45,12 +44,15 @@ def request_organization():
             password = request.form.get("password", "")
             if password != request.form.get("confirm_password", ""):
                 raise accounts.AccountError("The passwords do not match.")
-            # The account and its request are created together, or neither is.
-            with transaction():
-                user_id = accounts.create_user(form["email"], form["name"], password)
-                org_id = orgs.request_organization(user_id, form["org_name"], form["timezone"])
+            # The account and its request are created together, or neither is. The
+            # answer is the same whether or not the address already has an account.
+            created = registration.register_organization(form["name"], form["email"], password,
+                                                         form["org_name"], form["timezone"])
             throttle.record_signup(client)
-            sign_in(accounts.get_user(user_id))
+            if created:
+                log_event("organization_requested", org_id=created["org_id"],
+                          name=orgs.get_org(created["org_id"])["name"], user=accounts.get_user(created["user_id"]))
+            return render_template("check_email.html", email=accounts.normalize_email(form["email"]))
     except (accounts.AccountError, orgs.OrganizationError) as error:
         notify(str(error), "danger")
         return _request_form(form)

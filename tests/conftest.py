@@ -42,8 +42,9 @@ def fast_password_hashing(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fresh_state(tmp_path, monkeypatch):
-    """Give every test its own empty database and clean in-memory state."""
+    """Give every test its own empty database, outbox and clean in-memory state."""
     monkeypatch.setenv("ATTENDANCE_DB", str(tmp_path / "attendance.db"))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))  # emails go to tmp_path/outbox
     monkeypatch.setattr(db_module, "_db", None)
     faces_service.galleries.clear()
     attendance_service.kiosks.clear()
@@ -75,10 +76,10 @@ ACCOUNT_PASSWORD = "a long test password"
 
 
 def make_user(email, name="Test User", role=None, org_id=db_module.DEFAULT_ORG_ID, owner=False,
-              password=ACCOUNT_PASSWORD):
-    """Create an account; with role, also a membership. Returns the user id."""
+              password=ACCOUNT_PASSWORD, verified=True):
+    """Create an account (verified unless verified=False); with role, also a membership. Returns the user id."""
     from app.services import accounts
-    user_id = accounts.create_user(email, name, password, owner=owner)
+    user_id = accounts.create_user(email, name, password, owner=owner, verified=verified)
     if role:
         accounts.add_membership(user_id, org_id, role)
     return user_id
@@ -132,3 +133,32 @@ def add_member_person(client, db, first, last, contact, *encodings, org_id=db_mo
     db.execute("UPDATE people SET user_id = ? WHERE id = ?", user_id, person_id)
     assert sign_in(client, email).status_code == 302
     return person_id
+
+
+def emails(to=None):
+    """Emails the app sent during this test (oldest first), as email.message.Message objects."""
+    import email
+    from email import policy
+
+    folder = os.path.join(os.environ["DATA_DIR"], "outbox")
+    if not os.path.isdir(folder):
+        return []
+    found = [email.message_from_bytes(open(os.path.join(folder, name), "rb").read(), policy=policy.default)
+             for name in sorted(os.listdir(folder))]
+    return [m for m in found if to is None or m["To"] == to]
+
+
+def link_in(message, path):
+    """The token of the first link to `path` in an email."""
+    body = message.get_content()
+    found = re.search(re.escape(path) + r"\?token=([A-Za-z0-9_-]+)", body)
+    assert found, f"no {path} link in: {body}"
+    return found.group(1)
+
+
+def finish_signup(client, email, password=ACCOUNT_PASSWORD):
+    """Do what a person does after signing up: open the emailed link, confirm, log in."""
+    token = link_in(emails(to=email)[-1], "/verify-email")
+    response = client.post("/verify-email", data={"token": token, "csrf_token": csrf_from(client)})
+    assert response.status_code == 302, response.get_data(as_text=True)
+    assert sign_in(client, email, password).status_code == 302

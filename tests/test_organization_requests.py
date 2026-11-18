@@ -9,15 +9,19 @@ from app.models.db import DEFAULT_ORG_ID
 from app.security import throttle
 from app.services import accounts, privacy
 from app.services import organizations as orgs
-from conftest import ACCOUNT_PASSWORD, add_org, add_person, csrf_from, fake_encoding, flask_app, make_user, sign_in
+from conftest import ACCOUNT_PASSWORD, emails, finish_signup, add_org, add_person, csrf_from, fake_encoding, flask_app, make_user, sign_in
 
 NEW_ORG = {"org_name": "Kigali High School", "timezone": "Africa/Kigali", "name": "Hana Head",
            "email": "head@khs.example.org", "password": ACCOUNT_PASSWORD, "confirm_password": ACCOUNT_PASSWORD}
 
 
-def request_org(client, **changes):
+def request_org(client, verify=True, **changes):
+    """Sign up and request an organization; with verify, also confirm the email and log in."""
     data = {**NEW_ORG, **changes, "csrf_token": csrf_from(client, "/organizations/new")}
-    return client.post("/organizations/new", data=data)
+    response = client.post("/organizations/new", data=data)
+    if verify and "Check your email" in response.get_data(as_text=True) and emails(to=data["email"]):
+        finish_signup(client, data["email"], data["password"])
+    return response
 
 
 def org_named(db, name):
@@ -76,7 +80,7 @@ def test_one_pending_request_per_account_in_the_database(db):
 
 def test_visitor_requests_an_organization_with_a_new_account(client, db):
     response = request_org(client)
-    assert response.status_code == 302 and response.headers["Location"].endswith("/account")
+    assert response.status_code == 200 and "Check your email" in response.get_data(as_text=True)
     org = org_named(db, "Kigali High School")
     user = accounts.find_user("head@khs.example.org")
     assert (org["status"], org["slug"], org["timezone"], org["requested_by"]) == (
@@ -102,8 +106,11 @@ def test_invalid_requests_leave_nothing_behind(client, db):
 
 def test_existing_email_cannot_sign_up_again(client, db):
     make_user("head@khs.example.org")
-    assert "already exists" in request_org(client).get_data(as_text=True)
+    html = request_org(client, verify=False).get_data(as_text=True)
+    assert "Check your email" in html and "already exists" not in html, "the page does not reveal the account"
     assert org_named(db, "Kigali High School") is None
+    notice = emails(to="head@khs.example.org")[-1]
+    assert notice["Subject"] == "Someone tried to sign up with your email"
 
 
 def test_signed_in_account_without_organization_can_request_once(client, db):
@@ -285,5 +292,5 @@ def test_only_the_organizations_admins_see_its_invite_code(client, owner, db):
 
 def test_landing_page_follows_the_role(admin):
     html = flask_app.test_client().get("/").get_data(as_text=True)
-    assert "Register your organization" in html and "Log in" in html
+    assert "Sign up" in html and "Log in" in html
     assert "Attendance records" in admin.get("/").get_data(as_text=True)

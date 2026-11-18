@@ -634,3 +634,9 @@ main .btn.btn-outline--danger { color: var(--clr-red); border-color: var(--clr-r
 .session-list { list-style: none; padding-left: 0; margin-bottom: 0; }
 .session-list li { padding: .35rem 0; border-bottom: 1px solid rgba(0, 0, 0, .06); }
 .session-list li:last-child { border-bottom: 0; }
+.signup-choices { max-width: 46rem; margin-inline: auto; }
+.signup-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+.signup-choice { display: flex; flex-direction: column; gap: .4rem; padding: 1.25rem; text-align: start;
+                 border: 1px solid rgba(0, 0, 0, .12); border-radius: .75rem; color: inherit; text-decoration: none; }
+.signup-choice:hover, .signup-choice:focus-visible { border-color: var(--clr-darkblue); box-shadow: 0 0 0 .2rem var(--clr-darkblue-soft); }
+.signup-choice span { opacity: .8; font-size: .95rem; }

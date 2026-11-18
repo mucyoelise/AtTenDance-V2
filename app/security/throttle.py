@@ -63,6 +63,7 @@ def reset():
     with _login_lock:
         _login_failures.clear()
         _signups.clear()
+        _buckets.clear()
 
 
 # ---------------------------------------------------------------- sign-ups
@@ -97,3 +98,25 @@ def record_signup(client):
             while len(_signups) >= LOGIN_TRACKED_KEYS:
                 _signups.pop(next(iter(_signups)))
         _signups.setdefault(client, []).append(time.monotonic())
+
+
+# ---------------------------------------------------------------- other limits
+
+# Attempts per bucket ("forgot", "verify-resend", ...) and key (an address or email).
+_buckets = {}
+
+
+def allow(bucket, key, limit, window_seconds):
+    """Count one attempt; True if it is within `limit` attempts per `window_seconds`."""
+    with _login_lock:
+        store = _buckets.setdefault(bucket, {})
+        if len(store) >= LOGIN_TRACKED_KEYS:
+            for old in list(store):
+                _recent(store, old, window_seconds)
+            while len(store) >= LOGIN_TRACKED_KEYS:
+                store.pop(next(iter(store)))
+        attempts = _recent(store, key, window_seconds)
+        if len(attempts) >= limit:
+            return False
+        store.setdefault(key, []).append(time.monotonic())
+        return True

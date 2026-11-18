@@ -10,3 +10,4 @@ certs
 tests
 deploy/Caddyfile
 docker-compose.yml
+outbox

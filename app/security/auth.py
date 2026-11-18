@@ -11,7 +11,7 @@ import time
 from functools import wraps
 from urllib.parse import urlsplit
 
-from flask import current_app, g, redirect, request, session, url_for
+from flask import current_app, g, jsonify, redirect, request, session, url_for
 
 from app import config
 from app.errors import apology
@@ -41,6 +41,21 @@ def load_identity():
     elif session.get("admin"):
         # A session from the removed ADMIN_PASSWORD setup mode: sign it out.
         session.clear()
+
+
+# Pages an account can use before its email address is verified.
+UNVERIFIED_ALLOWED = {"static", "public.healthz", "auth.verify_pending", "auth.resend_verification",
+                      "auth.verify_email", "auth.logout", "auth.forgot_password", "auth.reset_password"}
+
+
+def require_verified_email():
+    """Before every request (after load_identity): an unverified account can only verify."""
+    user = getattr(g, "user", None)
+    if user is None or user["email_verified_at"] or request.endpoint in UNVERIFIED_ALLOWED:
+        return None
+    if request.path.startswith("/api/"):
+        return jsonify(error="unverified", message="Confirm your email address first."), 403
+    return redirect(url_for("auth.verify_pending"))
 
 
 # These read g with defaults: error pages (e.g. a CSRF rejection) can render
@@ -160,8 +175,19 @@ def actor_role():
     return "public"
 
 
-def log_event(action, person_id=None, org_id=None, **details):
-    """Audit an action taken in the current request, by the signed-in user."""
-    user = getattr(g, "user", None)
-    audit(action, actor_role(), person_id=person_id, details=details or None, ip=request.remote_addr,
-          org_id=org_id if org_id is not None else current_org_id(), user_id=user["id"] if user else None)
+def log_event(action, person_id=None, org_id=None, user=None, **details):
+    """Audit an action taken in the current request.
+
+    The actor is the signed-in user, or `user` for actions taken through an
+    emailed link (verification, password reset), where nobody is signed in.
+    """
+    signed_in_user = getattr(g, "user", None)
+    acting = user or signed_in_user
+    if org_id is None:
+        org_id = current_org_id()
+        if org_id is None and acting:
+            membership = accounts.membership_of(acting["id"])
+            org_id = membership["org_id"] if membership else None
+    actor = actor_role() if signed_in_user else ("self" if user else "public")
+    audit(action, actor, person_id=person_id, details=details or None, ip=request.remote_addr,
+          org_id=org_id, user_id=acting["id"] if acting else None)

@@ -62,6 +62,8 @@ def members_of(org_id):
         "FROM memberships JOIN users ON users.id = memberships.user_id "
         "LEFT JOIN people ON people.user_id = users.id AND people.org_id = memberships.org_id "
         "WHERE memberships.org_id = ? "
+        # A request to join is shown only once its email address is verified.
+        "AND NOT (memberships.status = 'pending' AND users.email_verified_at IS NULL) "
         "ORDER BY memberships.status = 'active', memberships.role = 'member', users.name", org_id)
 
 
@@ -73,7 +75,8 @@ def member(org_id, user_id):
 def activate_member(org_id, user_id):
     """Approve a pending member of this organization. Returns True if one changed."""
     return get_db().execute("UPDATE memberships SET status = 'active' WHERE org_id = ? AND user_id = ? "
-                            "AND role = 'member' AND status = 'pending'", org_id, user_id) == 1
+                            "AND role = 'member' AND status = 'pending' AND user_id IN "
+                            "(SELECT id FROM users WHERE email_verified_at IS NOT NULL)", org_id, user_id) == 1
 
 
 def remove_member(org_id, user_id):
@@ -89,3 +92,16 @@ def set_disabled(user_id, at):
 
 def bump_session_epoch(user_id):
     get_db().execute("UPDATE users SET session_epoch = session_epoch + 1 WHERE id = ?", user_id)
+
+
+def set_verified(user_id, at):
+    get_db().execute("UPDATE users SET email_verified_at = ? WHERE id = ?", at, user_id)
+
+
+def set_name(user_id, name):
+    get_db().execute("UPDATE users SET name = ? WHERE id = ?", name, user_id)
+
+
+def set_email(user_id, email, verified_at):
+    """Change the address (it must be free; the UNIQUE index refuses a taken one)."""
+    get_db().execute("UPDATE users SET email = ?, email_verified_at = ? WHERE id = ?", email, verified_at, user_id)

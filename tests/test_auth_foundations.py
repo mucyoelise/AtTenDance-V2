@@ -55,7 +55,7 @@ def test_v9_database_upgrade_keeps_accounts_and_marks_them_verified(tmp_path):
 
 
 def test_new_accounts_start_unverified(db):
-    user_id = make_user("new@example.org")
+    user_id = accounts.create_user("new@example.org", "New", ACCOUNT_PASSWORD)
     assert accounts.get_user(user_id)["email_verified_at"] is None
 
 
@@ -401,3 +401,20 @@ def test_reset_password_command_ends_every_session(client, db):
     assert result.exit_code == 0
     assert client.get("/known").status_code == 302
     assert db.execute("SELECT COUNT(*) AS n FROM user_sessions WHERE revoked_at IS NULL")[0]["n"] == 0
+
+
+def test_links_stay_readable_in_the_raw_email(outbox):
+    link = "https://attendance.example.org/reset-password?token=" + "A" * 43
+    mailer.send("ana@example.org", "Reset", f"Hello,\n\n{link}\n")
+    raw = next(outbox.iterdir()).read_text()
+    assert link in raw and "=3D" not in raw
+    mailer.send("ana@example.org", "Bonjour", "Bonjour Éric,\n\nça marche.")
+    assert any("quoted-printable" in f.read_text() for f in outbox.iterdir())
+
+
+def test_real_notifications_keep_their_links_readable(outbox, db):
+    from app.services import notifications
+    user = accounts.get_user(make_user("ana@example.org", "Ana"))
+    notifications.password_reset(user, "T" * 43)
+    raw = next(outbox.iterdir()).read_text()
+    assert "/reset-password?token=" + "T" * 43 in raw and "Content-Transfer-Encoding: 7bit" in raw
