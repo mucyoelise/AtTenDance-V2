@@ -8,6 +8,13 @@ cryptography==50.0.2
 # Authenticator-app (TOTP) codes and their QR code for MFA.
 pyotp==2.10.0
 segno==1.6.6
+# Passkeys (WebAuthn) and what it needs. cbor2 is held at 6.1.5: 6.2.0-6.3.0 all came out in
+# the past three weeks. pyOpenSSL 26.4 supports cryptography < 51.
+webauthn==3.0.1
+cbor2==6.1.5
+pyasn1==0.6.5
+pyasn1-modules==0.4.2
+pyOpenSSL==26.4.0
 numpy==2.5.4
 opencv-python-headless==5.0.0.93
 dlib==20.0.1

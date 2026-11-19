@@ -190,6 +190,8 @@ ACCESS = {
     "platform.platform_home": "owner", "platform.platform_audit": "owner", "platform.decide": "owner",
     "platform.platform_accounts": "owner", "platform.account_action": "owner", "platform.invite_admin": "owner",
     "members.own_attendance": "member",
+    "passkeys.new_passkey": "account", "passkeys.registration_options": "account", "passkeys.register": "account",
+    "passkeys.delete": "account", "passkeys.login_options": "public", "passkeys.login": "public",
     "setup.owner_setup": "public", "setup.recover_owner": "public", "setup.accept_invite": "public",
 }
 ALLOWED = {"public": {"anonymous", "member", "admin", "owner"}, "account": {"member", "admin", "owner"},
@@ -216,7 +218,7 @@ def clients(db):
 def url_for_rule(rule, pid):
     values = {"person_id": pid, "user_id": 1, "org_id": DEFAULT_ORG_ID, "day": "2026-12-25", "decision": "approve",
               "action": "approve", "mode": "selfie", "filename": "styles.css",
-              "session_id": "not-a-session"}
+              "session_id": "not-a-session", "passkey_id": 1}
     return re.sub(r"<(?:[a-z]+:)?([a-z_]+)>", lambda m: str(values[m.group(1)]), rule.rule)
 
 

@@ -14,7 +14,7 @@
 """
 from app.models import users as users_model
 from app.models.db import transaction
-from app.services import accounts, mfa, notifications, tokens
+from app.services import accounts, mfa, notifications, passkeys, tokens
 from app.services import organizations as orgs
 
 
@@ -77,6 +77,7 @@ def recover_owner(token, password):
             return None
         accounts.set_password(user["id"], password)
         mfa.disable(user["id"])
+        passkeys.remove_all(user["id"])   # a lost device may hold one
         accounts.enable(user["id"])
         accounts.end_all_sessions(user["id"])
         tokens.cancel(tokens.RESET_PASSWORD, user["id"])
@@ -127,13 +128,14 @@ def enable_account(owner, user_id):
 
 
 def reset_mfa(owner, user_id):
-    """Remove someone's two-step verification (lost phone and recovery codes). They are
+    """Remove someone's two-step verification and passkeys (lost phone and recovery codes). They are
     signed out everywhere and, as an admin, must set it up again at their next sign-in."""
     user = _target(owner, user_id)
-    if not mfa.enabled(user):
-        raise OwnerError(f"{user['email']} does not use two-step verification.")
+    if not mfa.enabled(user) and not passkeys.of_user(user["id"]):
+        raise OwnerError(f"{user['email']} does not use two-step verification or passkeys.")
     with transaction():
         mfa.disable(user["id"])
+        passkeys.remove_all(user["id"])   # a lost phone may hold one
         accounts.end_all_sessions(user["id"])
     notifications.mfa_reset(user)
     return user

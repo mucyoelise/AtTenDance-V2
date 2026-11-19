@@ -24,6 +24,39 @@
   {% endif %}
 </div>
 
+<div class="list-card text-start mb-4">
+  <h3>Passkeys</h3>
+  <p>Sign in with your fingerprint, face or device PIN instead of your password and code.{% if mfa_required %} Keep your authenticator app too: it is how you get back in if you lose the device.{% endif %}</p>
+  {% if passkey_list %}
+  <div class="table-responsive">
+    <table class="table align-middle">
+      <thead><tr><th scope="col">Name</th><th scope="col">Added</th><th scope="col">Last used</th><th scope="col">Kind</th><th scope="col"></th></tr></thead>
+      <tbody>
+        {% for p in passkey_list %}
+        <tr>
+          <td>{{ p.name }}</td>
+          <td>{{ p.created_at[:10] }}</td>
+          <td>{{ p.last_used_at[:16].replace("T", " ") if p.last_used_at else "Never" }}</td>
+          <td>{{ "Synced" if p.backed_up else "This device only" }}</td>
+          <td>
+            <form method="post" action="{{ url_for('passkeys.delete', passkey_id=p.id) }}" class="m-0">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-outline" type="submit" aria-label="Remove passkey {{ p.name }}">Remove</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  {% if passkeys_available %}
+  <a class="btn btn-outline" href="{{ url_for('passkeys.new_passkey') }}">Add a passkey</a>
+  {% else %}
+  <p class="form-text mb-0">Passkeys need this site on HTTPS with a domain name.</p>
+  {% endif %}
+</div>
+
 <div class="list-card text-start">
   <div class="list-header">
     <h3 class="mb-0">Where you're signed in</h3>

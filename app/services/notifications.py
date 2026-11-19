@@ -73,7 +73,8 @@ def email_changed(old_email, user):
 def owner_recovered(user):
     return mailer.send(user["email"], "Your AtTenDance owner account was recovered",
                        f"Hello {user['name']},\n\nThe platform owner account was recovered from the server's command "
-                       "line: it has a new password, its two-step verification was removed, and every device was "
+                       "line: it has a new password, its two-step verification and passkeys were removed, and every "
+                       "device was "
                        "signed out. Set up two-step verification again when you sign in.\n\nIf you did not do this, "
                        "someone has access to the server: check it now." + SIGNATURE)
 
@@ -93,7 +94,7 @@ def account_enabled(user):
 def mfa_reset(user):
     return mailer.send(user["email"], "Your AtTenDance two-step verification was reset",
                        f"Hello {user['name']},\n\nAt your request, the platform owner removed the two-step "
-                       "verification of your AtTenDance account and signed out every device. Set it up again from "
+                       "verification and passkeys of your AtTenDance account and signed out every device. Set it up again from "
                        f"the Security page after you sign in: {mailer.link('/login')}\n\nIf you did not ask for this, "
                        "change your password now and tell the platform owner." + SIGNATURE)
 

@@ -1,0 +1,25 @@
+{% extends "layout.html" %}
+{% block title %}Add a passkey{% endblock %}
+{% block main %}
+<div class="form-card text-start" data-passkey="register" data-csrf="{{ csrf_token() }}"
+     data-options-url="{{ url_for('passkeys.registration_options') }}" data-register-url="{{ url_for('passkeys.register') }}">
+  <h3 class="form-title">Add a passkey</h3>
+  {% if available %}
+  <p>A passkey lets you sign in with your fingerprint, face or device PIN instead of your password and code. It is kept by this device or your password manager, and it only works on this site.</p>
+  <div class="mb-2">
+    <label class="form-label" for="passkey_name">Name</label>
+    <input class="form-control" id="passkey_name" name="passkey_name" maxlength="{{ max_length }}" required
+           placeholder="For example: My phone" autofocus>
+  </div>
+  <div class="form-actions">
+    <button class="btn btn-primary" type="button" data-passkey-start>Create passkey</button>
+    <a class="btn btn-outline" href="{{ url_for('auth.security') }}">Cancel</a>
+  </div>
+  <div data-passkey-message hidden role="alert"></div>
+  {% else %}
+  <p>Passkeys are not available on this address. They need the site on HTTPS with a domain name (set <code>PUBLIC_BASE_URL</code>), or <code>http://localhost</code> while testing.</p>
+  <a class="btn btn-outline" href="{{ url_for('auth.security') }}">Back</a>
+  {% endif %}
+</div>
+<script src="{{ url_for('static', filename='passkeys.js') }}" nonce="{{ csp_nonce() }}"></script>
+{% endblock %}

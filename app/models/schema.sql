@@ -63,8 +63,30 @@ CREATE TABLE IF NOT EXISTS users (
     -- never stored in plaintext. mfa_last_step stops a code being used twice.
     mfa_secret TEXT,
     mfa_enabled_at TEXT,
-    mfa_last_step INTEGER
+    mfa_last_step INTEGER,
+    -- Random WebAuthn user handle (32 bytes), made when the first passkey is
+    -- added. Not the account id or email, so authenticators learn nothing.
+    passkey_handle BLOB
 );
+CREATE UNIQUE INDEX IF NOT EXISTS users_passkey_handle ON users(passkey_handle);
+
+-- Passkeys (WebAuthn credentials). Only public keys are stored: a copy of the
+-- database cannot be used to sign in. sign_count helps spot cloned keys.
+CREATE TABLE IF NOT EXISTS passkeys (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    credential_id BLOB NOT NULL UNIQUE,
+    public_key BLOB NOT NULL,
+    sign_count INTEGER NOT NULL DEFAULT 0,
+    -- A name the person chose, e.g. "Phone".
+    name TEXT NOT NULL,
+    -- Synced passkey (iCloud Keychain, Google Password Manager...) or one device.
+    backed_up INTEGER NOT NULL DEFAULT 0,
+    transports TEXT,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id);
 
 -- One-time links and codes: email verification, password reset, email change,
 -- owner setup and recovery, admin invitations. Only a SHA-256 hash of the token
