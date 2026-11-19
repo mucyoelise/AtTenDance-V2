@@ -8,46 +8,77 @@
   <title>{% block title %}AtTenDance{% endblock %} · AtTenDance</title>
 </head>
 <body class="d-flex flex-column min-vh-100">
-  <nav class="navbar navbar-expand-md bg-white border-bottom sticky-top">
+  {% set endpoint = request.endpoint %}
+  {% macro nav_link(target, label, active_endpoints=()) -%}
+    {% set is_active = endpoint == target or endpoint in active_endpoints %}
+    <li class="nav-item"><a class="nav-link{% if is_active %} active{% endif %}" href="{{ url_for(target) }}"{% if is_active %} aria-current="page"{% endif %}>{{ label }}</a></li>
+  {%- endmacro %}
+  {% macro menu_link(target, label, active_endpoints=()) -%}
+    {% set is_active = endpoint == target or endpoint in active_endpoints %}
+    <li><a class="dropdown-item{% if is_active %} active{% endif %}" href="{{ url_for(target) }}"{% if is_active %} aria-current="page"{% endif %}>{{ label }}</a></li>
+  {%- endmacro %}
+  {% macro nav_menu(id, label, endpoints, end=False) -%}
+    <li class="nav-item dropdown">
+      <button class="nav-link dropdown-toggle{% if endpoint in endpoints %} active{% endif %}" id="nav-{{ id }}" type="button"
+              data-bs-toggle="dropdown" aria-expanded="false"{% if end %} title="{{ label }}"{% endif %}>{{ label }}</button>
+      <ul class="dropdown-menu nav-dropdown{% if end %} dropdown-menu-lg-end{% endif %}" aria-labelledby="nav-{{ id }}">{{ caller() }}</ul>
+    </li>
+  {%- endmacro %}
+  {% set people_pages = ('people.known', 'people.person_detail', 'people.edit_person', 'people.remove') %}
+  <nav class="navbar navbar-expand-lg bg-white border-bottom sticky-top" aria-label="Main">
     <div class="container-fluid">
       <a class="navbar-brand" href="{{ url_for('public.index') }}"><span class="darkblue">At</span><span class="red">Ten</span><span class="green">Dance</span></a>
       <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
       <div class="collapse navbar-collapse" id="navbar">
-        <ul class="navbar-nav ms-auto align-items-md-center gap-md-1">
-          {% set endpoint = request.endpoint %}
+        <ul class="navbar-nav me-auto align-items-lg-center gap-lg-1">
           {% if is_org_admin() %}
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'reports.dashboard' %} active{% endif %}" href="{{ url_for('reports.dashboard') }}">Dashboard</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'reports.admin_home' %} active{% endif %}" href="{{ url_for('reports.admin_home') }}">Attendance records</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint in ('people.known', 'people.person_detail', 'people.edit_person', 'people.remove') %} active{% endif %}" href="{{ url_for('people.known') }}">Known People</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'people.register' %} active{% endif %}" href="{{ url_for('people.register') }}">Register</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'schedule.schedule' %} active{% endif %}" href="{{ url_for('schedule.schedule') }}">Schedule</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'privacy.privacy_page' %} active{% endif %}" href="{{ url_for('privacy.privacy_page') }}">Privacy</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'members.member_list' %} active{% endif %}" href="{{ url_for('members.member_list') }}">Members</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'organizations.settings' %} active{% endif %}" href="{{ url_for('organizations.settings') }}">Organization</a></li>
+          {{ nav_link('reports.dashboard', 'Dashboard') }}
+          {% call nav_menu('attendance', 'Attendance', ('reports.admin_home', 'schedule.schedule')) %}
+            {{ menu_link('reports.admin_home', 'Attendance records') }}
+            {{ menu_link('schedule.schedule', 'Schedule') }}
+            <li><hr class="dropdown-divider"></li>
+            {{ menu_link('kiosk.attendance_page', 'Mark Attendance') }}
+          {% endcall %}
+          {% call nav_menu('people', 'People', ('members.member_list', 'people.register') + people_pages) %}
+            {{ menu_link('members.member_list', 'Members') }}
+            {{ menu_link('people.known', 'Known People', people_pages) }}
+            {{ menu_link('people.register', 'Register') }}
+          {% endcall %}
+          {% call nav_menu('organization', 'Organization', ('organizations.settings', 'privacy.privacy_page')) %}
+            {{ menu_link('organizations.settings', 'Settings') }}
+            {{ menu_link('privacy.privacy_page', 'Privacy') }}
+          {% endcall %}
           {% elif is_platform_owner() %}
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'platform.platform_home' %} active{% endif %}" href="{{ url_for('platform.platform_home') }}">Organizations</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'platform.platform_accounts' %} active{% endif %}" href="{{ url_for('platform.platform_accounts') }}">Accounts</a></li>
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'platform.platform_audit' %} active{% endif %}" href="{{ url_for('platform.platform_audit') }}">Audit log</a></li>
+          {{ nav_link('platform.platform_home', 'Organizations') }}
+          {{ nav_link('platform.platform_accounts', 'Accounts') }}
+          {{ nav_link('platform.platform_audit', 'Audit log') }}
+          {% else %}
+          {{ nav_link('kiosk.attendance_page', 'Mark Attendance') }}
+          {% if current_user() and active_membership() %}
+          {{ nav_link('members.own_attendance', 'My attendance') }}
           {% endif %}
-          {% if not is_platform_owner() %}
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('kiosk.attendance_page') }}">Mark Attendance</a></li>
           {% endif %}
+        </ul>
+        <ul class="navbar-nav align-items-lg-center gap-lg-1">
           {% if signed_in() %}
-          {% if current_user() %}
-          {% if active_membership() %}
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'members.own_attendance' %} active{% endif %}" href="{{ url_for('members.own_attendance') }}">My attendance</a></li>
-          {% endif %}
-          <li class="nav-item"><a class="nav-link{% if endpoint == 'auth.account' %} active{% endif %}" href="{{ url_for('auth.account') }}">Account</a></li>
-          {% endif %}
-          <li class="nav-item">
-            <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <button class="nav-link nav-logout" type="submit">Log out</button>
-            </form>
-          </li>
+          {% set user = current_user() %}
+          {% call nav_menu('account', user.name or 'Account', ('auth.account', 'members.own_attendance'), end=True) %}
+            <li><span class="dropdown-item-text nav-dropdown__who">{{ user.email }}</span></li>
+            {% if is_org_admin() and active_membership() %}
+            {{ menu_link('members.own_attendance', 'My attendance') }}
+            {% endif %}
+            {{ menu_link('auth.account', 'Account') }}
+            <li><hr class="dropdown-divider"></li>
+            <li>
+              <form method="post" action="{{ url_for('auth.logout') }}" class="m-0">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="dropdown-item nav-logout" type="submit">Log out</button>
+              </form>
+            </li>
+          {% endcall %}
           {% else %}
           <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.login') }}">Log in</a></li>
-          <li class="nav-item"><a class="nav-link" href="{{ url_for('auth.signup') }}">Sign up</a></li>
+          <li class="nav-item"><a class="nav-link nav-link--cta" href="{{ url_for('auth.signup') }}">Sign up</a></li>
           {% endif %}
         </ul>
       </div>
